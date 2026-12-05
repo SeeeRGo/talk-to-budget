@@ -28,3 +28,7 @@
 Сервер использует Streamable HTTP для `initialize`, `tools/list` и `tools/call` на хакатонном MCP ЮKassa. Для чтения доступны `get_payments_list`, `get_payment`, `get_refunds_list` и `get_refund`. Авторизация проходит по Bearer-токену. Сервер также передаёт Shop ID, если он предусмотрен схемой инструмента. Списки читаются по курсору, суммы считаются через `Decimal` отдельно по валютам и только по успешным операциям. Период относится ко времени создания записи. Метки источника показывают использованные инструменты и время ответа. Сервер слушает только loopback.
 
 [Два сценария сравнения MCP и REST API](DEMO.md) · [Документация MCP ЮKassa](https://yookassa.ru/developers/payment-acceptance/integration-scenarios/mcp-server/tools)
+
+## Railway
+
+Разверните репозиторий как отдельный сервис. В переменных сервиса укажите `APP_PASSWORD`, `YOOKASSA_SHOP_ID` и `YOOKASSA_MCP_TOKEN`. После генерации домена вход доступен с логином `cashier` и паролем из `APP_PASSWORD`. Сервис использует `PORT` Railway и HTTPS-домен для голосового ввода. Эндпоинт `/healthz` служит для проверки готовности.

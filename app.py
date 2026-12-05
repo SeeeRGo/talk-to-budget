@@ -1,5 +1,7 @@
 """Local HTTP entry point. Run with Python 3.10+."""
 import argparse
+import base64
+import hmac
 import json
 import os
 from datetime import datetime, timedelta
@@ -57,7 +59,24 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, status, value):
         self.send_payload(status, json.dumps(value, ensure_ascii=False).encode(), 'application/json; charset=utf-8')
 
+    def authorized(self):
+        if self.server.authorization is None or hmac.compare_digest(
+            self.headers.get('Authorization', '').encode(), self.server.authorization
+        ):
+            return True
+        self.send_response(401)
+        self.send_header('WWW-Authenticate', 'Basic realm="Talk to Budget", charset="UTF-8"')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+        return False
+
     def do_GET(self):
+        if self.path == '/healthz':
+            self.reply(200, {'ok': True})
+            return
+        if not self.authorized():
+            return
         assets = {'/': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'),
                   '/app.js': ('app.js', 'text/javascript')}
         if self.path == '/api/source':
@@ -69,11 +88,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        if not self.authorized():
+            return
         if self.path != '/api/ask':
             self.send_error(404)
             return
         origin = self.headers.get('Origin')
-        if origin and origin != f'http://{self.headers.get("Host")}':
+        public_domain = os.environ.get('RAILWAY_PUBLIC_DOMAIN')
+        allowed_origin = f'https://{public_domain}' if public_domain else f'http://{self.headers.get("Host")}'
+        if origin and origin != allowed_origin:
             self.reply(403, {'error': 'Откройте приложение с локального адреса.'})
             return
         try:
@@ -125,10 +148,15 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser()
-    cli.add_argument('--port', type=int, default=8000)
+    cli.add_argument('--port', type=int, default=int(os.environ.get('PORT', '8000')))
+    cli.add_argument('--host', default='127.0.0.1')
     cli.add_argument('--demo', action='store_true')
     args = cli.parse_args()
-    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+    password = os.environ.get('APP_PASSWORD')
+    if (args.host not in {'127.0.0.1', '::1', 'localhost'} or os.environ.get('RAILWAY_ENVIRONMENT')) and not password:
+        cli.error('APP_PASSWORD is required for hosted deployments')
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        server.authorization = b'Basic ' + base64.b64encode(f'cashier:{password}'.encode()) if password else None
         server.demo = args.demo
-        print(f'http://127.0.0.1:{args.port}', flush=True)
+        print(f'http://{args.host}:{args.port}', flush=True)
         server.serve_forever()
