@@ -97,6 +97,9 @@ class MCP:
 
     def history(self, name, start, end):
         args = {'created_at_gte': start, 'created_at_lte': end, 'limit': 100}
+        schema = self.tools.get(self.tool_name(name), {})
+        properties = schema.get('properties', {})
+        cursor_key = 'cursor' if 'cursor' in properties and 'next_cursor' not in properties else 'next_cursor'
         seen = set()
         operations = {}
         for _ in range(100):
@@ -108,5 +111,5 @@ class MCP:
             if cursor in seen:
                 break
             seen.add(cursor)
-            args['next_cursor'] = cursor
+            args[cursor_key] = cursor
         raise ValueError('MCP pagination incomplete')
