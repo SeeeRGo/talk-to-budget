@@ -10,21 +10,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
-from agent import TZ, analyze, plan
-from business import business_answer, business_plan
-from finance import finance_answer, finance_plan
+from agent import TZ, analyze
+from business import business_answer
+from finance import finance_answer
+from llm import ModelUnavailable, interpret
 from mcp import MCP
 
 ROOT = Path(__file__).resolve().parent
 if (ROOT / '.env').exists():
     for line in (ROOT / '.env').read_text().splitlines():
         key, sep, value = line.partition('=')
-        if sep and key.strip() in {'YOOKASSA_SHOP_ID', 'YOOKASSA_MCP_TOKEN', 'YOOKASSA_API_KEY'}:
+        if sep and key.strip() in {'YOOKASSA_SHOP_ID', 'YOOKASSA_MCP_TOKEN', 'YOOKASSA_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY'}:
             os.environ.setdefault(key.strip(), value.strip().strip('"\''))
-
-
-def route(question, previous):
-    return finance_plan(question, previous) or business_plan(question, previous) or plan(question, previous)
 
 
 class Demo:
@@ -125,15 +122,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, AttributeError, TypeError):
             self.reply(400, {'error': 'Введите вопрос длиной до 800 символов.'})
             return
-        previous = {}
-        for turn in history[-8:]:
-            if isinstance(turn, str):
-                try:
-                    previous = route(turn[:800], previous)
-                except ValueError:
-                    continue
         try:
-            query = route(question, previous)
+            query, model = interpret(question, history)
+        except ModelUnavailable as error:
+            logging.warning('Language model unavailable: %s', error)
+            self.reply(503, {'error': 'Языковая модель недоступна. Повторите запрос позже.'})
+            return
         except ValueError as error:
             self.reply(200, {'text': str(error), 'tools': [], 'metrics': []})
             return
@@ -173,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                 source = ('Учебные оплаты, возвраты и заказы' if self.server.demo
                           else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
-                             'metrics': metrics, 'demo': self.server.demo, 'source': source})
+                             'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model})
 
 
 if __name__ == '__main__':

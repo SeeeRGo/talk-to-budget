@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
-COPY app.py agent.py business.py finance.py mcp.py ./
+COPY app.py agent.py business.py finance.py llm.py mcp.py ./
 COPY static/ ./static/
 USER 65534:65534
 CMD ["python", "app.py", "--host", "0.0.0.0"]

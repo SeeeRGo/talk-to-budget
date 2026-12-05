@@ -78,6 +78,7 @@ async function ask(raw, spoken = false) {
       history.push(question);
       const provenance = document.createElement('footer');
       provenance.textContent = result.source || (result.demo ? 'Учебные операции' : `ЮKassa MCP · ${result.tools.join(', ')}`);
+      if (result.model) provenance.textContent += ` · ${result.model}`;
       provenance.textContent += ` · ${((performance.now() - started) / 1000).toLocaleString('ru-RU', {maximumFractionDigits: 2})} с`;
       if (result.metrics.length) chart(wait, result.metrics);
       wait.append(provenance);

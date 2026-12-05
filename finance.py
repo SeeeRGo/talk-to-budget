@@ -1,48 +1,12 @@
 """Operational summaries and reproducible explanations of turnover changes."""
-import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from agent import SPOKEN_DAYS, STATUS, TZ, date_bounds, money, period
+from agent import STATUS, TZ, date_bounds, money
 
 PAYMENTS = 'get_payments_list'
 REFUNDS = 'get_refunds_list'
-
-
-def finance_plan(question, previous):
-    q = question.lower().replace('ё', 'е')
-    if re.match(r'^(?:пожалуйста,?\s+)?(?:отмени|создай|верни|спиши|подтверди)\b', q):
-        return None
-    follow = bool(re.match(r'^(а\s|и\s|теперь\b|за счет\b|почему\b)', q))
-    base = previous if follow else {}
-    if re.search(r'акци[яиюей]|промо|поставщик|себестоим|товар|прибыл|марж', q):
-        return None
-    without_top = bool(re.search(r'(?:без|исключ|убер).{0,24}(?:крупн|больш)', q))
-    if (re.search(r'почему|за счет чего|числ[ао] оплат или средн|разложи', q) or without_top) and (base or re.search(r'оплат|платеж|оборот|выручк|продаж|сумм', q)):
-        mode = 'drivers'
-    elif re.search(r'зависл|неоплачен|ожидани.{0,30}(?:дольш|старш|более|провери)|(?:дольш|старш|более).{0,30}(?:ождани|час)', q):
-        mode = 'waiting'
-    elif re.search(r'сводк|итоги продаж|что с кассой|сколько осталось после возврат|сколько денег после возврат', q):
-        mode = 'overview'
-    elif base.get('finance') and re.match(r'^(а|и|теперь)\s+(?:за|с|вчера|сегодня|позавчера)\b', q):
-        mode = base['finance']
-    else:
-        return None
-    for word, number in SPOKEN_DAYS.items():
-        q = re.sub(rf'\b{word}(?=\s+дн)', str(number), q)
-    age = (re.search(r'(?:дольш\w*|старш\w*|более|от)\s+(\d+)\s*(час|дн|день)', q)
-           if mode == 'waiting' else None)
-    min_hours = int(age[1]) * (1 if age[2] == 'час' else 24) if age else base.get('min_hours', 0)
-    period_text = q[:age.start()] + q[age.end():] if age else q
-    first, last = period(period_text, base)
-    trim = base.get('trim', 0)
-    if without_top:
-        top = re.search(r'(\d+|одной|одного|двух|трех|четырех|пяти)\s+(?:сам\w*\s+)?(?:крупн|больш)', q)
-        numbers = {'одной': 1, 'одного': 1, 'двух': 2, 'трех': 3, 'четырех': 4, 'пяти': 5}
-        trim = (min(int(top[1]), 100) if top[1].isdigit() else numbers[top[1]]) if top else 3
-    return {'finance': mode, 'start': first.isoformat(), 'end': last.isoformat(),
-            'trim': trim, 'min_hours': min_hours}
 
 
 def successful(rows):

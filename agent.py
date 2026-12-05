@@ -1,5 +1,4 @@
 """Interprets Russian questions and calculates answers from payment records."""
-import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -11,93 +10,14 @@ STATUS = {'succeeded': 'Успешные', 'canceled': 'Отменённые',
 METHOD = {'bank_card': 'Банковская карта', 'sbp': 'СБП', 'yoo_money': 'ЮMoney',
           'sberbank': 'SberPay', 'tinkoff_bank': 'T-Pay', 'mir_pay': 'Mir Pay'}
 DAYS = 'Пн Вт Ср Чт Пт Сб Вс'.split()
-SPOKEN_DAYS = {'три': 3, 'пять': 5, 'семь': 7, 'десять': 10,
-               'четырнадцать': 14, 'тридцать': 30}
-ID = re.compile(r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b', re.I)
-
-
 def money(total, currency):
     return f'{total:,.2f}'.replace(',', ' ').replace('.', ',') + (' ₽' if currency == 'RUB' else f' {currency}')
-
-
-def period(q, base):
-    today = datetime.now(TZ).date()
-    start = date.fromisoformat(base['start']) if base.get('start') else today - timedelta(days=6)
-    end = date.fromisoformat(base['end']) if base.get('end') else today
-    dates = re.findall(r'\b\d{4}-\d{2}-\d{2}\b|\b\d{2}\.\d{2}\.\d{4}\b', q)
-    if dates:
-        parsed = [date.fromisoformat(d) if '-' in d else datetime.strptime(d, '%d.%m.%Y').date() for d in dates]
-        start, end = parsed[0], parsed[-1]
-    elif 'позавчера' in q:
-        start = end = today - timedelta(days=2)
-    elif 'вчера' in q:
-        start = end = today - timedelta(days=1)
-    elif 'сегодня' in q:
-        start = end = today
-    elif re.search(r'прошл\w* месяц', q):
-        end = today.replace(day=1) - timedelta(days=1)
-        start = end.replace(day=1)
-    elif re.search(r'(прошл|предыдущ)\w* недел', q):
-        start = today - timedelta(days=today.weekday() + 7)
-        end = start + timedelta(days=6)
-    elif re.search(r'эт\w* месяц', q):
-        start, end = today.replace(day=1), today
-    elif re.search(r'эт\w* недел', q):
-        start, end = today - timedelta(days=today.weekday()), today
-    elif match := re.search(r'(\d+)\s*(?:дн|день)', q):
-        start, end = today - timedelta(days=max(1, min(int(match[1]), 1095)) - 1), today
-    elif 'месяц' in q:
-        start, end = today - timedelta(days=29), today
-    elif 'недел' in q:
-        start, end = today - timedelta(days=6), today
-    elif re.search(r'все время|за год|\d{1,2}[./]\d{1,2}|\b(январ|феврал|март|апрел|май|мая|июн|июл|август|сентябр|октябр|ноябр|декабр)', q):
-        raise ValueError('Уточните период датами в формате ДД.ММ.ГГГГ или укажите число дней.')
-    if start > end:
-        raise ValueError('Начало периода должно быть раньше окончания.')
-    return start, end
 
 
 def date_bounds(start, end):
     lo = datetime.combine(start, time.min, TZ)
     hi = datetime.combine(end, time(23, 59, 59, 999000), TZ)
     return tuple(t.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z') for t in (lo, hi))
-
-
-def plan(question, previous):
-    q = question.lower().replace('ё', 'е')
-    for word, number in SPOKEN_DAYS.items():
-        q = re.sub(rf'\b{word}(?=\s+дн)', str(number), q)
-    follow = bool(re.match(r'^(а\s|и\s|из них\b|теперь\b|подробнее\b)', q))
-    base = previous if follow else {}
-    start, end = period(q, base)
-    kind = 'refund' if 'возврат' in q else 'payment' if 'платеж' in q else base.get('kind', 'payment')
-    status = next((s for term, s in [('успеш', 'succeeded'), ('отмен', 'canceled'),
-                                    ('ожидан', 'pending'), ('не прош', 'canceled')] if term in q), '')
-    method = next((m for term, m in [('сбп', 'sbp'), ('карт', 'bank_card'), ('sberpay', 'sberbank')] if term in q), '')
-    modes = [
-        (r'сравн|динамик|изменил|вырос|снизил|прошл\w* период', 'compare'),
-        (r'паттерн|пик|чаще|по час|день недели|дням недели|нагрузк', 'pattern'),
-        (r'способ|метод|чем плат', 'methods'),
-        (r'отмен|статус|конверси|дол[яю]', 'statuses'),
-        (r'средн\w* чек|средн\w* сумм', 'average'),
-        (r'крупн|максимальн|сам\w* дорог', 'largest'),
-        (r'список|последн\w* (платеж|операц|возврат)|покажи операции', 'list'),
-        (r'сумм|сколько|выручк|оборот|платеж|возврат|операци|оплат', 'summary'),
-    ]
-    mode = next((mode for pattern, mode in modes if re.search(pattern, q)), '')
-    identifier = ID.search(q)
-    if not (mode or identifier or follow):
-        raise ValueError('Спросите о сумме, среднем чеке, статусах, способах оплаты или пиковых часах. Можно указать ID операции.')
-    if re.search(r'^(создай|верни деньги|отмени|спиши|выстави)', q):
-        raise ValueError('Здесь можно посмотреть историю операций и проверить статус по ID.')
-    chosen_mode = mode or base.get('mode', 'summary')
-    if chosen_mode == 'statuses' and re.search(r'разбивк|дол[яю]|конверси|по статус', q):
-        status = ''
-        base = {**base, 'status': ''}
-    return {'kind': kind, 'mode': chosen_mode,
-            'start': start.isoformat(), 'end': end.isoformat(),
-            'status': status or base.get('status', ''), 'method': method or base.get('method', ''),
-            'id': identifier[0] if identifier else ''}
 
 
 def analyze(client, p):

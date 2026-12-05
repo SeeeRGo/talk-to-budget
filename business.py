@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from agent import SPOKEN_DAYS, TZ, date_bounds, money, period
+from agent import TZ, date_bounds, money
 
 CATALOG = {
     'TEA': ('Чайный набор', 78),
@@ -20,38 +20,6 @@ CAMPAIGNS = {
 }
 FIXTURE_ORDER = re.compile(r'^Talk to Budget test \d{4}-\d{2}-\d{2} (C0[123]) #(\d+)(?:\s|$)')
 CENT = Decimal('.01')
-
-
-def business_plan(question, previous):
-    q = question.lower().replace('ё', 'е')
-    follow = bool(re.match(r'^(а\s|и\s|из них\b|теперь\b|подробнее\b|за счет\b)', q))
-    base = previous if follow and previous.get('business') else {}
-    explicit = re.search(r'промо|акци[яиюей]|поставщик|себестоим|прибыл|марж|рентабель|артикул|\bsku\b|\b(?:winter|bundle)\b|за счет каких товар', q)
-    if not explicit and not base:
-        return None
-    if base and not explicit and re.search(r'платеж|возврат|оплат', q):
-        return None
-    if re.match(r'^(?:пожалуйста,?\s+)?(?:отправь|создай|переведи|оплати|отмени)\b', q):
-        raise ValueError('В аналитике можно посмотреть счета и учебные выплаты поставщикам.')
-    for word, number in SPOKEN_DAYS.items():
-        q = re.sub(rf'\b{word}(?=\s+дн)', str(number), q)
-    start, end = period(q, base)
-    code = next((code for code in CAMPAIGNS if code.lower() in q), '')
-    is_products = bool(re.search(r'товар|позиц|sku|артикул', q))
-    if re.search(r'поставщик|закупк|счет[аов]* к оплате', q):
-        view = 'suppliers'
-    elif is_products and (base.get('view') in {'campaigns', 'drivers'} or code or re.search(r'акци|промо', q)):
-        view = 'drivers'
-    elif re.search(r'акци|промо', q) or code:
-        view = 'campaigns'
-    elif is_products:
-        view = 'products'
-    else:
-        view = base.get('view', 'products')
-    rank = ('revenue' if re.search(r'выручк|оборот', q) else
-            'profit' if re.search(r'прибыл|марж|результат|окуп', q) else base.get('rank', 'profit'))
-    return {'business': True, 'view': view, 'rank': rank, 'code': code or base.get('code', ''),
-            'start': start.isoformat(), 'end': end.isoformat()}
 
 
 @dataclass

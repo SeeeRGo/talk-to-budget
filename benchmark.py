@@ -6,9 +6,10 @@ import os
 import urllib.parse
 import urllib.request
 from time import perf_counter
+from datetime import date, datetime, timedelta
 from urllib.error import HTTPError, URLError
 
-from agent import analyze, plan
+from agent import TZ, analyze
 from app import Demo
 from mcp import MCP, HTTP
 
@@ -54,11 +55,15 @@ def main():
     args = parser.parse_args()
     if bool(args.start) != bool(args.end):
         parser.error('Укажите обе даты в формате YYYY-MM-DD.')
-    question = QUESTIONS[args.scenario]
-    if args.start:
-        question = question.replace('7 дней', f'{args.start} — {args.end}')
     try:
-        query = plan(question, {})
+        today = datetime.now(TZ).date()
+        first = date.fromisoformat(args.start) if args.start else today - timedelta(days=6)
+        last = date.fromisoformat(args.end) if args.end else today
+        if first > last:
+            parser.error('Начало периода должно быть раньше окончания.')
+        query = {'kind': 'payment', 'mode': 'summary' if args.scenario == 'summary' else 'pattern',
+                 'start': first.isoformat(), 'end': last.isoformat(), 'id': '',
+                 'status': 'succeeded' if args.scenario == 'summary' else '', 'method': ''}
         started = perf_counter()
         if args.source == 'demo':
             client = Demo()
