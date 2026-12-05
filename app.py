@@ -160,6 +160,6 @@ if __name__ == '__main__':
         cli.error('APP_PASSWORD is required for hosted deployments')
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.authorization = b'Basic ' + base64.b64encode(f'cashier:{password}'.encode()) if password else None
-        server.demo = args.demo
+        server.demo = args.demo or os.environ.get('APP_DEMO') == '1'
         print(f'http://{args.host}:{args.port}', flush=True)
         server.serve_forever()
