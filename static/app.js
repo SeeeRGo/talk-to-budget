@@ -18,7 +18,8 @@ fetch('/api/source').then(r => r.json()).then(({demo, live}) => {
     source.textContent = 'Демо · учебные данные';
     document.querySelector('.intro p').textContent = 'Учебная история для сравнения периодов, разбора оборота, маржи и возвратов.';
   }
-}).catch(() => { source.textContent = 'Источник недоступен'; });
+}).catch(() => { source.textContent = 'Источник недоступен'; })
+  .finally(() => { mic.disabled = false; });
 
 function add(text, kind) {
   const box = document.createElement('article');
