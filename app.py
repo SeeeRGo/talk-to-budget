@@ -3,6 +3,7 @@ import argparse
 import base64
 import hmac
 import json
+import logging
 import os
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -139,10 +140,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(502, {'error': message})
         except (TimeoutError, URLError):
             self.reply(502, {'error': 'MCP ЮKassa недоступен. Проверьте соединение и повторите запрос.'})
-        except (ValueError, KeyError, TypeError, ArithmeticError):
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            detail = str(error) if type(error) is ValueError and str(error).startswith('MCP ') else type(error).__name__
+            logging.warning('YooKassa read failed: %s', detail)
             self.reply(502, {'error': 'Источник не вернул полные данные по запросу. Попробуйте уточнить период или ID.'})
         else:
-            self.reply(200, {'text': answer, 'tools': tools if not self.server.demo else [],
+            self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
                              'metrics': metrics, 'demo': self.server.demo})
 
 

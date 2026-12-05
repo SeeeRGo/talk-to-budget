@@ -10,6 +10,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 HTTP = urllib.request.build_opener(NoRedirect())
 TOOLS = {'get_payments_list', 'get_payment', 'get_refunds_list', 'get_refund'}
+ALIASES = {'get_payments_list': 'get_payments', 'get_refunds_list': 'get_refunds'}
 
 class MCP:
     def __init__(self, token, shop):
@@ -31,7 +32,7 @@ class MCP:
         while True:
             page = self.rpc('tools/list', {'cursor': cursor} if cursor else {})
             self.tools.update({
-                t['name']: t['inputSchema'] for t in page['tools'] if t['name'] in TOOLS
+                t['name']: t['inputSchema'] for t in page['tools'] if t['name'] in TOOLS or t['name'] in ALIASES.values()
             })
             cursor = page.get('nextCursor')
             if not cursor:
@@ -67,20 +68,26 @@ class MCP:
             else:
                 reply = json.load(response)
         if 'error' in reply:
-            raise ValueError('MCP RPC error')
+            raise ValueError(f'MCP RPC error in {method}, code {reply["error"].get("code")}')
         return reply['result']
 
+    def tool_name(self, name):
+        return name if name in self.tools else ALIASES.get(name, name)
+
     def call(self, name, args):
+        if name not in TOOLS:
+            raise ValueError('MCP read tool required')
+        name = self.tool_name(name)
         if name not in self.tools:
-            raise ValueError('MCP tool unavailable')
+            raise ValueError(f'MCP tool unavailable: {name}')
         properties = self.tools[name].get('properties', {})
         if 'shop_id' in properties:
             args = {**args, 'shop_id': int(self.shop) if properties['shop_id'].get('type') == 'integer' else self.shop}
         if args.keys() - properties.keys():
-            raise ValueError('MCP schema mismatch')
+            raise ValueError(f'MCP schema mismatch: {name}, unsupported {sorted(args.keys() - properties.keys())}; advertised {sorted(properties)}')
         response = self.rpc('tools/call', {'name': name, 'arguments': args})
         if response.get('isError'):
-            raise ValueError('MCP tool error')
+            raise ValueError(f'MCP returned a tool error: {name}')
         if 'structuredContent' in response:
             return response['structuredContent']
         for item in response.get('content', []):
