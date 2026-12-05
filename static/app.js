@@ -10,8 +10,10 @@ const history = [];
 const idle = 'Даты и время · Самара';
 let first = true;
 let busy = false;
+let liveAvailable = false;
 
-fetch('/api/source').then(r => r.json()).then(({demo}) => {
+fetch('/api/source').then(r => r.json()).then(({demo, live}) => {
+  liveAvailable = live;
   if (demo) {
     source.textContent = 'Демо · учебные данные';
     document.querySelector('.intro p').textContent = 'Учебная история для сравнения периодов, разбора оборота, маржи и возвратов.';
@@ -53,7 +55,7 @@ function chart(box, metrics) {
 
 async function ask(raw, spoken = false) {
   const question = raw.trim();
-  if (!question || busy) return;
+  if (!question || busy) return 'Дождитесь ответа на предыдущий вопрос.';
   busy = send.disabled = true;
   if (first) {
     document.querySelector('#intro').hidden = true;
@@ -83,16 +85,18 @@ async function ask(raw, spoken = false) {
       if (result.metrics.length) chart(wait, result.metrics);
       wait.append(provenance);
     }
-    if ((speech.checked || spoken) && 'speechSynthesis' in window) {
+    if (!spoken && speech.checked && 'speechSynthesis' in window) {
       const voice = new SpeechSynthesisUtterance((result.error || result.text).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, ''));
       voice.lang = 'ru-RU';
       speechSynthesis.speak(voice);
     }
+    return result.error || result.text;
   } catch {
-    wait.firstChild.textContent = 'Сервер приложения недоступен. Проверьте, запущен ли он, и повторите вопрос.';
+    wait.firstChild.textContent = 'Сервер приложения недоступен. Попробуйте снова.';
+    return wait.firstChild.textContent;
   } finally {
     busy = send.disabled = false;
-    state.textContent = idle;
+    state.textContent = liveVoice.current?.started && !liveVoice.current.closing ? 'GPT-Live слушает…' : idle;
     wait.scrollIntoView({block: 'start'});
   }
 }
@@ -105,41 +109,24 @@ document.querySelectorAll('.suggestions button').forEach(button => {
   button.addEventListener('click', () => ask(button.textContent));
 });
 
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (Recognition) {
-  const recognition = new Recognition();
-  recognition.lang = 'ru-RU';
-  recognition.onresult = event => ask(event.results[0][0].transcript, true);
-  recognition.onstart = () => {
-    mic.setAttribute('aria-pressed', 'true');
-    mic.setAttribute('aria-label', 'Остановить запись');
-    state.textContent = 'Слушаю…';
-  };
-  recognition.onend = () => {
-    mic.setAttribute('aria-pressed', 'false');
-    mic.setAttribute('aria-label', 'Включить микрофон');
-    if (state.textContent === 'Слушаю…') state.textContent = idle;
-  };
-  recognition.onerror = event => {
-    state.textContent = event.error === 'not-allowed'
-      ? 'Разрешите доступ к микрофону в браузере.'
-      : 'Голос не распознан. Повторите или введите текст.';
-  };
-  mic.addEventListener('click', () => {
-    if (busy) return;
-    try {
-      if (mic.getAttribute('aria-pressed') === 'true') recognition.stop();
-      else {
-        if ('speechSynthesis' in window) speechSynthesis.cancel();
-        recognition.start();
-      }
-    } catch {
-      state.textContent = 'Микрофон уже запускается.';
-    }
-  });
-} else {
-  mic.addEventListener('click', () => {
-    state.textContent = 'Этот браузер не поддерживает диктовку. Введите вопрос текстом.';
+const liveVoice = new LiveVoice(question => ask(question, true), (message, active) => {
+  mic.setAttribute('aria-pressed', String(active));
+  mic.setAttribute('aria-label', active ? 'Завершить голосовой сеанс' : 'Начать голосовой сеанс');
+  mic.title = mic.getAttribute('aria-label');
+  state.textContent = message;
+});
+mic.addEventListener('click', () => {
+  if (liveVoice.current) {
+    liveVoice.stop();
+    return;
+  }
+  if (!liveAvailable || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    state.textContent = 'GPT-Live недоступен. Можно задать вопрос текстом.';
     field.focus();
-  });
-}
+    return;
+  }
+  if (busy) return;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  liveVoice.start();
+});
+window.addEventListener('pagehide', () => liveVoice.stop());

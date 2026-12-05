@@ -9,6 +9,7 @@ from uuid import UUID
 from agent import METHOD, STATUS, TZ
 from mcp import HTTP
 
+OPENAI_MODEL = 'gpt-6-luna'
 DEFAULT_MODEL = 'Qwen3-4B-Instruct-2507'
 PAYMENT_MODES = ('summary', 'average', 'largest', 'list', 'statuses', 'methods', 'pattern', 'compare', 'lookup')
 FINANCE_MODES = ('overview', 'drivers', 'waiting')
@@ -121,28 +122,49 @@ def validate(plan, today):
 
 
 def interpret(question, history):
-    base_url = os.environ.get('LLM_BASE_URL', '').rstrip('/')
-    if not base_url:
-        raise ModelUnavailable('Model endpoint missing')
     today = datetime.now(TZ).date()
-    model = os.environ.get('LLM_MODEL', DEFAULT_MODEL)
     transcript = [turn[:400] for turn in history[-5:] if isinstance(turn, str)]
-    body = {'model': model, 'temperature': 0, 'max_tokens': 230,
-            'response_format': {'type': 'json_schema', 'json_schema': {
-                'name': 'analytics_plan', 'strict': True, 'schema': SCHEMA}},
-            'messages': [{'role': 'system', 'content': PROMPT},
-                         {'role': 'user', 'content': json.dumps({
-                             'today_samara': today.isoformat(), 'previous_questions': transcript,
-                             'question': question}, ensure_ascii=False)}]}
+    input_text = json.dumps({'today_samara': today.isoformat(), 'previous_questions': transcript,
+                             'question': question}, ensure_ascii=False)
     headers = {'Content-Type': 'application/json'}
-    if key := os.environ.get('LLM_API_KEY'):
-        headers['Authorization'] = f'Bearer {key}'
-    request = urllib.request.Request(f'{base_url}/chat/completions',
-                                     json.dumps(body).encode(), headers)
+    openai_key = os.getenv('OPENAI_API_KEY')
+    if openai_key:
+        model = os.getenv('OPENAI_TEXT_MODEL', OPENAI_MODEL)
+        properties = {name: rule if name in SCHEMA['required'] else {'anyOf': [rule, {'type': 'null'}]}
+                      for name, rule in PROPERTIES.items()}
+        schema = {**SCHEMA, 'properties': properties, 'required': list(properties)}
+        body = {'model': model, 'instructions': PROMPT, 'input': input_text,
+                'store': False, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 520,
+                'text': {'format': {'type': 'json_schema', 'name': 'analytics_plan',
+                                    'strict': True, 'schema': schema}}}
+        endpoint = 'https://api.openai.com/v1/responses'
+        headers['Authorization'] = f'Bearer {openai_key}'
+    else:
+        base_url = os.getenv('LLM_BASE_URL', '').rstrip('/')
+        if not base_url:
+            raise ModelUnavailable('Model endpoint missing')
+        model = os.getenv('LLM_MODEL', DEFAULT_MODEL)
+        body = {'model': model, 'temperature': 0, 'max_tokens': 230,
+                'response_format': {'type': 'json_schema', 'json_schema': {
+                    'name': 'analytics_plan', 'strict': True, 'schema': SCHEMA}},
+                'messages': [{'role': 'system', 'content': PROMPT},
+                             {'role': 'user', 'content': input_text}]}
+        endpoint = f'{base_url}/chat/completions'
+        if key := os.getenv('LLM_API_KEY'):
+            headers['Authorization'] = f'Bearer {key}'
+    request = urllib.request.Request(endpoint, json.dumps(body).encode(), headers)
     try:
         with HTTP.open(request, timeout=40) as response:
             result = json.load(response)
-        output = json.loads(result['choices'][0]['message']['content'])
+        if openai_key:
+            content = ''.join(part['text'] for item in result['output']
+                              for part in item.get('content', []) if part.get('type') == 'output_text')
+        else:
+            content = result['choices'][0]['message']['content']
+        output = json.loads(content)
+        if isinstance(output, dict):
+            output = {name: value for name, value in output.items() if value is not None}
     except (OSError, URLError, ValueError, KeyError, IndexError, TypeError) as error:
-        raise ModelUnavailable(type(error).__name__) from None
+        label = f'HTTP {error.code}' if hasattr(error, 'code') else type(error).__name__
+        raise ModelUnavailable(label) from None
     return validate(output, today), model

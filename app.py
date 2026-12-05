@@ -15,12 +15,14 @@ from business import business_answer
 from finance import finance_answer
 from llm import ModelUnavailable, interpret
 from mcp import MCP
+from voice import create_session
 
 ROOT = Path(__file__).resolve().parent
 if (ROOT / '.env').exists():
     for line in (ROOT / '.env').read_text().splitlines():
         key, sep, value = line.partition('=')
-        if sep and key.strip() in {'YOOKASSA_SHOP_ID', 'YOOKASSA_MCP_TOKEN', 'YOOKASSA_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY'}:
+        if sep and key.strip() in {'YOOKASSA_SHOP_ID', 'YOOKASSA_MCP_TOKEN', 'YOOKASSA_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY',
+                                    'OPENAI_API_KEY', 'OPENAI_TEXT_MODEL', 'OPENAI_LIVE_MODEL'}:
             os.environ.setdefault(key.strip(), value.strip().strip('"\''))
 
 
@@ -89,9 +91,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         assets = {'/': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'),
-                  '/app.js': ('app.js', 'text/javascript')}
+                  '/app.js': ('app.js', 'text/javascript'), '/voice.js': ('voice.js', 'text/javascript')}
         if self.path == '/api/source':
-            self.reply(200, {'demo': self.server.demo})
+            self.reply(200, {'demo': self.server.demo, 'live': bool(os.getenv('OPENAI_API_KEY'))})
         elif self.path in assets:
             name, mime = assets[self.path]
             self.send_payload(200, (ROOT / 'static' / name).read_bytes(), mime + '; charset=utf-8')
@@ -101,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path != '/api/ask':
+        if self.path not in {'/api/ask', '/api/live'}:
             self.send_error(404)
             return
         origin = self.headers.get('Origin')
@@ -109,6 +111,9 @@ class Handler(BaseHTTPRequestHandler):
         allowed_origin = f'https://{public_domain}' if public_domain else f'http://{self.headers.get("Host")}'
         if origin and origin != allowed_origin:
             self.reply(403, {'error': 'Откройте приложение с локального адреса.'})
+            return
+        if self.path == '/api/live':
+            self.do_live()
             return
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -168,6 +173,28 @@ class Handler(BaseHTTPRequestHandler):
                           else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
                              'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model})
+
+    def do_live(self):
+        if not os.getenv('OPENAI_API_KEY'):
+            self.reply(503, {'error': 'Голосовой сервис GPT-Live не настроен.'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 32768:
+                raise ValueError()
+            sdp = json.loads(self.rfile.read(length))['sdp']
+            if not isinstance(sdp, str) or not sdp.startswith('v=0'):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            self.reply(400, {'error': 'Браузер не передал корректные параметры голосового соединения.'})
+            return
+        try:
+            result = create_session(sdp)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            logging.warning('GPT-Live setup failed: %s', error.code if isinstance(error, HTTPError) else type(error).__name__)
+            self.reply(502, {'error': 'Не удалось подключить GPT-Live. Можно продолжить текстом.'})
+            return
+        self.reply(201, result)
 
 
 if __name__ == '__main__':
