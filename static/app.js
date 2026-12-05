@@ -14,7 +14,7 @@ let busy = false;
 fetch('/api/source').then(r => r.json()).then(({demo}) => {
   if (demo) {
     source.textContent = 'Демо · учебные данные';
-    document.querySelector('.intro p').textContent = 'Задайте вопрос голосом или текстом. В деморежиме агент использует учебные операции.';
+    document.querySelector('.intro p').textContent = 'Учебная история для сравнения периодов, разбора оборота, маржи и возвратов.';
   }
 }).catch(() => { source.textContent = 'Источник недоступен'; });
 

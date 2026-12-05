@@ -12,6 +12,7 @@ from urllib.error import HTTPError, URLError
 
 from agent import TZ, analyze, plan
 from business import business_answer, business_plan
+from finance import finance_answer, finance_plan
 from mcp import MCP
 
 ROOT = Path(__file__).resolve().parent
@@ -23,7 +24,7 @@ if (ROOT / '.env').exists():
 
 
 def route(question, previous):
-    return business_plan(question, previous) or plan(question, previous)
+    return finance_plan(question, previous) or business_plan(question, previous) or plan(question, previous)
 
 
 class Demo:
@@ -148,7 +149,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(503, {'error': 'Добавьте Shop ID и MCP-токен в .env и перезапустите сервер.'})
                     return
                 client = MCP(token, shop)
-            if query.get('business'):
+            if query.get('finance'):
+                answer, tools, metrics = finance_answer(client, query)
+            elif query.get('business'):
                 answer, tools, metrics = business_answer(client, query, self.server.demo)
             else:
                 answer, tools, metrics = analyze(client, query)
