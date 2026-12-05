@@ -15,7 +15,8 @@ from business import business_answer
 from finance import finance_answer
 from llm import ModelUnavailable, interpret
 from mcp import MCP
-from voice import create_session
+from voice import create_session, render_speech
+from websockets.exceptions import WebSocketException
 
 ROOT = Path(__file__).resolve().parent
 if (ROOT / '.env').exists():
@@ -103,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path not in {'/api/ask', '/api/live'}:
+        if self.path not in {'/api/ask', '/api/live', '/api/speech'}:
             self.send_error(404)
             return
         origin = self.headers.get('Origin')
@@ -111,6 +112,9 @@ class Handler(BaseHTTPRequestHandler):
         allowed_origin = f'https://{public_domain}' if public_domain else f'http://{self.headers.get("Host")}'
         if origin and origin != allowed_origin:
             self.reply(403, {'error': 'Откройте приложение с локального адреса.'})
+            return
+        if self.path == '/api/speech':
+            self.do_speech()
             return
         if self.path == '/api/live':
             self.do_live()
@@ -173,6 +177,28 @@ class Handler(BaseHTTPRequestHandler):
                           else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
                              'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model})
+
+    def do_speech(self):
+        if not os.getenv('OPENAI_API_KEY'):
+            self.reply(503, {'error': 'Сервис озвучивания не настроен.'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 24000:
+                raise ValueError()
+            text = json.loads(self.rfile.read(length))['text']
+            if not isinstance(text, str) or not text.strip() or len(text) > 2400:
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            self.reply(400, {'error': 'Нужен текст для озвучивания.'})
+            return
+        try:
+            audio = render_speech(text)
+        except (OSError, WebSocketException, ValueError, KeyError, TypeError) as error:
+            logging.warning('Realtime speech failed: %s', type(error).__name__)
+            self.reply(502, {'error': 'Не удалось озвучить ответ.'})
+            return
+        self.send_payload(200, audio, 'audio/wav')
 
     def do_live(self):
         if not os.getenv('OPENAI_API_KEY'):

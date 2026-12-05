@@ -12,6 +12,57 @@ let first = true;
 let busy = false;
 let liveAvailable = false;
 
+let audioContext;
+let playing;
+let speechRequest;
+
+function stopSpeaking() {
+  speechRequest?.abort();
+  speechRequest = null;
+  if (playing) {
+    playing.stop();
+    playing = null;
+  }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+function unlockAudio() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return;
+  audioContext ||= new Context();
+  if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
+}
+
+async function speak(text) {
+  const clean = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '').slice(0, 2400);
+  const request = new AbortController();
+  speechRequest = request;
+  try {
+    if (!liveAvailable || !audioContext) throw new Error('Server audio unavailable');
+    const response = await fetch('/api/speech', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: clean}), signal: request.signal
+    });
+    if (!response.ok) throw new Error('Speech generation failed');
+    const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+    if (request.signal.aborted || !speech.checked) return;
+    const playback = audioContext.createBufferSource();
+    playback.buffer = buffer;
+    playback.connect(audioContext.destination);
+    playback.onended = () => { if (playing === playback) playing = null; };
+    playback.start();
+    playing = playback;
+  } catch {
+    if (!request.signal.aborted && speech.checked && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(clean);
+      utterance.lang = 'ru-RU';
+      speechSynthesis.speak(utterance);
+    }
+  } finally {
+    if (speechRequest === request) speechRequest = null;
+  }
+}
+
 fetch('/api/source').then(r => r.json()).then(({demo, live}) => {
   liveAvailable = live;
   if (demo) {
@@ -63,7 +114,8 @@ async function ask(raw, spoken = false) {
     first = false;
   }
   field.value = '';
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  stopSpeaking();
+  if (!spoken && speech.checked) unlockAudio();
   add(question, 'user');
   const wait = add('Проверяю историю операций…', 'answer');
   wait.scrollIntoView({block: 'center'});
@@ -86,11 +138,7 @@ async function ask(raw, spoken = false) {
       if (result.metrics.length) chart(wait, result.metrics);
       wait.append(provenance);
     }
-    if (!spoken && speech.checked && 'speechSynthesis' in window) {
-      const voice = new SpeechSynthesisUtterance((result.error || result.text).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, ''));
-      voice.lang = 'ru-RU';
-      speechSynthesis.speak(voice);
-    }
+    if (!spoken && speech.checked) speak(result.error || result.text);
     return result.error || result.text;
   } catch {
     wait.firstChild.textContent = 'Сервер приложения недоступен. Попробуйте снова.';
@@ -115,6 +163,11 @@ const liveVoice = new LiveVoice(question => ask(question, true), (message, activ
   mic.setAttribute('aria-label', active ? 'Завершить голосовой сеанс' : 'Начать голосовой сеанс');
   mic.title = mic.getAttribute('aria-label');
   state.textContent = message;
+}, () => speech.checked);
+speech.addEventListener('change', () => {
+  liveVoice.setOutputEnabled(speech.checked);
+  if (speech.checked) unlockAudio();
+  else stopSpeaking();
 });
 mic.addEventListener('click', () => {
   if (liveVoice.current) {
@@ -127,7 +180,7 @@ mic.addEventListener('click', () => {
     return;
   }
   if (busy) return;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  stopSpeaking();
   liveVoice.start();
 });
 window.addEventListener('pagehide', () => liveVoice.stop());

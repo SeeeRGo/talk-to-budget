@@ -1,7 +1,8 @@
 class LiveVoice {
-  constructor(onQuestion, onStatus) {
+  constructor(onQuestion, onStatus, getOutputEnabled) {
     this.onQuestion = onQuestion;
     this.onStatus = onStatus;
+    this.getOutputEnabled = getOutputEnabled;
     this.current = null;
   }
 
@@ -21,6 +22,7 @@ class LiveVoice {
       const peer = session.peer = new RTCPeerConnection();
       const audio = session.audio = new Audio();
       audio.autoplay = true;
+      audio.muted = !this.getOutputEnabled();
       peer.ontrack = ({track}) => {
         audio.srcObject = new MediaStream([track]);
         audio.play().catch(() => {
@@ -117,6 +119,14 @@ class LiveVoice {
       output: JSON.stringify({answer: answer.slice(0, 3000)})
     }}));
     session.channel.send(JSON.stringify({type: 'response.create'}));
+  }
+
+  setOutputEnabled(enabled) {
+    const audio = this.current?.audio;
+    if (audio) {
+      audio.muted = !enabled;
+      if (enabled && audio.srcObject) audio.play().catch(() => {});
+    }
   }
 
   stop() {
