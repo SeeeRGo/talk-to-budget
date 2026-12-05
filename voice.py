@@ -1,15 +1,14 @@
 """Server-side GPT-Live session setup with a single read-only analytics tool."""
 import base64
-import io
 import json
 import os
 import time
 import urllib.request
-import wave
+from urllib.error import HTTPError
 
 from websockets.sync.client import connect
 
-from llm import OPENAI_MODEL
+from llm import OPENAI_MODEL, ROUTER_URL
 from mcp import HTTP
 
 DEFAULT_VOICE_MODEL = 'gpt-live-1.1'
@@ -22,10 +21,12 @@ def create_session(sdp):
     session = {
         'model': model,
         'store': False,
-        'instructions': ('Говори по-русски. Если пользователь спрашивает о магазине, '
-                         'передай вопрос в делегирование. Опирайся на полученный расчёт, '
-                         'сохраняй суммы и даты. Коротко озвучь итог. При ошибке скажи, '
-                         'что данные недоступны. Не придумывай операции и не обещай их проводить.'),
+        'audio': {'output': {'voice': 'cedar'}},
+        'instructions': ('Говори на естественном русском, в спокойном разговорном темпе. '
+                         'Делай короткую паузу после главного вывода. Цифры, даты и валюты '
+                         'произноси полностью и с правильным склонением. Не зачитывай UUID и служебные поля. '
+                         'Вопросы о магазине делегируй. Озвучивай только подтверждённый итог расчёта '
+                         'и одну важную деталь. При сбое прямо скажи, что данные недоступны.'),
         'delegation': {
             'type': 'responses',
             'responses': {
@@ -52,10 +53,43 @@ def create_session(sdp):
     return {'sdp': result['transport']['sdp'], 'model': model}
 
 
-def render_speech(text):
+_router_retry_at = 0.0
+
+
+def stream_speech(text):
+    global _router_retry_at
+    router_key = os.getenv('ROUTERAI_API_KEY')
+    if router_key and time.monotonic() >= _router_retry_at:
+        payload = {'model': 'google/gemini-3.8-flash-tts', 'voice': 'Charon',
+                   'input': text, 'response_format': 'pcm',
+                   'provider': {'options': {'google-ai-studio': {'speech_metadata': {
+                       'style': ('Носитель русского языка. Спокойная разговорная подача '
+                                 'делового помощника. Чёткое произношение, умеренный темп, '
+                                 'короткие паузы после смысловых групп. Суммы и даты произноси полностью.')
+                   }}}}}
+        request = urllib.request.Request(f'{ROUTER_URL}/audio/speech', json.dumps(payload).encode(),
+            {'Authorization': f'Bearer {router_key}', 'Content-Type': 'application/json'})
+        try:
+            with HTTP.open(request, timeout=35) as response:
+                if response.headers.get_content_type() not in {'audio/pcm', 'application/octet-stream'}:
+                    raise ValueError('Unexpected RouterAI audio format')
+                total = 0
+                while chunk := response.read1(8192):
+                    total += len(chunk)
+                    if total > 5_000_000:
+                        raise ValueError('RouterAI audio exceeds size limit')
+                    yield chunk
+                if not total or total % 2:
+                    raise ValueError('Incomplete RouterAI speech')
+                return
+        except HTTPError as error:
+            if not os.getenv('OPENAI_API_KEY') or error.code not in {402, 429}:
+                raise
+            error.close()
+            _router_retry_at = time.monotonic() + 60
     key = os.environ['OPENAI_API_KEY']
-    model = 'gpt-realtime-2.1-mini'
-    chunks = []
+    model = 'gpt-realtime-2.1'
+    sent_audio = False
     deadline = time.monotonic() + 40
     with connect(f'wss://api.openai.com/v1/realtime?model={model}',
                  additional_headers={'Authorization': f'Bearer {key}'},
@@ -63,9 +97,10 @@ def render_speech(text):
         events = [
             {'type': 'session.update', 'session': {
                 'type': 'realtime', 'output_modalities': ['audio'],
-                'instructions': ('Ты озвучиваешь готовый ответ. Прочитай текст по-русски, '
-                                 'сохрани числа, суммы и даты, ничего не добавляй.'),
-                'audio': {'output': {'voice': 'marin', 'format': {'type': 'audio/pcm', 'rate': 24000}}}}},
+                'instructions': ('Озвучь готовый ответ естественным русским голосом. '
+                                 'Говори спокойно, со смысловыми паузами. Суммы и даты произноси полностью '
+                                 'и с правильным склонением. Не меняй факты и ничего не добавляй.'),
+                'audio': {'output': {'voice': 'cedar', 'format': {'type': 'audio/pcm', 'rate': 24000}}}}},
             {'type': 'conversation.item.create', 'item': {
                 'type': 'message', 'role': 'user',
                 'content': [{'type': 'input_text', 'text': text}]}},
@@ -79,17 +114,13 @@ def render_speech(text):
                 raise TimeoutError('Speech response exceeded deadline')
             event = json.loads(connection.recv(timeout=remaining))
             if event['type'] == 'response.output_audio.delta':
-                chunks.append(base64.b64decode(event['delta']))
+                pcm = base64.b64decode(event['delta'])
+                if pcm:
+                    sent_audio = True
+                    yield pcm
             elif event['type'] == 'error':
                 raise ValueError('Realtime speech failed')
             elif event['type'] == 'response.done':
-                if event['response']['status'] != 'completed' or not chunks:
+                if event['response']['status'] != 'completed' or not sent_audio:
                     raise ValueError('Incomplete speech response')
                 break
-    buffer = io.BytesIO()
-    with wave.open(buffer, 'wb') as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(24000)
-        output.writeframes(b''.join(chunks))
-    return buffer.getvalue()

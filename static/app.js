@@ -11,18 +11,17 @@ const idle = 'Даты и время · Самара';
 let first = true;
 let busy = false;
 let liveAvailable = false;
+let serverSpeechAvailable = false;
 
 let audioContext;
-let playing;
+const playing = new Set();
 let speechRequest;
 
 function stopSpeaking() {
   speechRequest?.abort();
   speechRequest = null;
-  if (playing) {
-    playing.stop();
-    playing = null;
-  }
+  for (const playback of playing) playback.stop();
+  playing.clear();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
 
@@ -37,23 +36,48 @@ async function speak(text) {
   const clean = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '').slice(0, 2400);
   const request = new AbortController();
   speechRequest = request;
+  let started = false;
   try {
-    if (!liveAvailable || !audioContext) throw new Error('Server audio unavailable');
+    if (!serverSpeechAvailable || !audioContext) throw new Error('Server audio unavailable');
     const response = await fetch('/api/speech', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: clean}), signal: request.signal
     });
     if (!response.ok) throw new Error('Speech generation failed');
-    const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
-    if (request.signal.aborted || !speech.checked) return;
-    const playback = audioContext.createBufferSource();
-    playback.buffer = buffer;
-    playback.connect(audioContext.destination);
-    playback.onended = () => { if (playing === playback) playing = null; };
-    playback.start();
-    playing = playback;
+    if (!response.body) throw new Error('Streaming audio unavailable');
+    const reader = response.body.getReader();
+    let nextStart = 0;
+    let tail = new Uint8Array();
+    try {
+      while (!request.signal.aborted && speech.checked) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        const bytes = new Uint8Array(tail.length + value.length);
+        bytes.set(tail);
+        bytes.set(value, tail.length);
+        const samples = bytes.length >> 1;
+        tail = bytes.slice(samples * 2);
+        if (!samples || request.signal.aborted || !speech.checked) continue;
+
+        const data = new DataView(bytes.buffer);
+        const buffer = audioContext.createBuffer(1, samples, 24000);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < samples; i++) channel[i] = data.getInt16(i * 2, true) / 32768;
+        const playback = audioContext.createBufferSource();
+        playback.buffer = buffer;
+        playback.connect(audioContext.destination);
+        playback.onended = () => playing.delete(playback);
+        if (nextStart <= audioContext.currentTime) nextStart = audioContext.currentTime + 0.08;
+        playback.start(nextStart);
+        started = true;
+        nextStart += buffer.duration;
+        playing.add(playback);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
   } catch {
-    if (!request.signal.aborted && speech.checked && 'speechSynthesis' in window) {
+    if (!started && !request.signal.aborted && speech.checked && 'speechSynthesis' in window) {
       const utterance = new SpeechSynthesisUtterance(clean);
       utterance.lang = 'ru-RU';
       speechSynthesis.speak(utterance);
@@ -63,8 +87,9 @@ async function speak(text) {
   }
 }
 
-fetch('/api/source').then(r => r.json()).then(({demo, live}) => {
+fetch('/api/source').then(r => r.json()).then(({demo, live, speech: serverSpeech}) => {
   liveAvailable = live;
+  serverSpeechAvailable = serverSpeech;
   if (demo) {
     source.textContent = 'Демо · учебные данные';
     document.querySelector('.intro p').textContent = 'Учебная история для сравнения периодов, разбора оборота, маржи и возвратов.';

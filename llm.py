@@ -10,6 +10,7 @@ from agent import METHOD, STATUS, TZ
 from mcp import HTTP
 
 OPENAI_MODEL = 'gpt-6-luna'
+ROUTER_URL = 'https://routerai.ru/api/v1'
 DEFAULT_MODEL = 'Qwen3-4B-Instruct-2507'
 PAYMENT_MODES = ('summary', 'average', 'largest', 'list', 'statuses', 'methods', 'pattern', 'compare', 'lookup')
 FINANCE_MODES = ('overview', 'drivers', 'waiting')
@@ -128,11 +129,23 @@ def interpret(question, history):
                              'question': question}, ensure_ascii=False)
     headers = {'Content-Type': 'application/json'}
     openai_key = os.getenv('OPENAI_API_KEY')
-    if openai_key:
-        model = os.getenv('OPENAI_TEXT_MODEL', OPENAI_MODEL)
+    router_key = os.getenv('ROUTERAI_API_KEY') if not openai_key else None
+    direct_openai = bool(openai_key)
+    if router_key or direct_openai:
         properties = {name: rule if name in SCHEMA['required'] else {'anyOf': [rule, {'type': 'null'}]}
                       for name, rule in PROPERTIES.items()}
         schema = {**SCHEMA, 'properties': properties, 'required': list(properties)}
+    if router_key:
+        model = os.getenv('ROUTERAI_TEXT_MODEL', 'openai/' + OPENAI_MODEL)
+        endpoint = f'{ROUTER_URL}/chat/completions'
+        headers['Authorization'] = f'Bearer {router_key}'
+        body = {'model': model, 'reasoning_effort': 'low', 'max_completion_tokens': 520,
+                'response_format': {'type': 'json_schema', 'json_schema': {
+                    'name': 'analytics_plan', 'strict': True, 'schema': schema}},
+                'messages': [{'role': 'system', 'content': PROMPT},
+                             {'role': 'user', 'content': input_text}]}
+    elif direct_openai:
+        model = os.getenv('OPENAI_TEXT_MODEL', OPENAI_MODEL)
         body = {'model': model, 'instructions': PROMPT, 'input': input_text,
                 'store': False, 'reasoning': {'effort': 'low'}, 'max_output_tokens': 520,
                 'text': {'format': {'type': 'json_schema', 'name': 'analytics_plan',
@@ -156,7 +169,7 @@ def interpret(question, history):
     try:
         with HTTP.open(request, timeout=40) as response:
             result = json.load(response)
-        if openai_key:
+        if direct_openai:
             content = ''.join(part['text'] for item in result['output']
                               for part in item.get('content', []) if part.get('type') == 'output_text')
         else:

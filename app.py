@@ -15,7 +15,7 @@ from business import business_answer
 from finance import finance_answer
 from llm import ModelUnavailable, interpret
 from mcp import MCP
-from voice import create_session, render_speech
+from voice import create_session, stream_speech
 from websockets.exceptions import WebSocketException
 
 ROOT = Path(__file__).resolve().parent
@@ -23,7 +23,8 @@ if (ROOT / '.env').exists():
     for line in (ROOT / '.env').read_text().splitlines():
         key, sep, value = line.partition('=')
         if sep and key.strip() in {'YOOKASSA_SHOP_ID', 'YOOKASSA_MCP_TOKEN', 'YOOKASSA_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY',
-                                    'OPENAI_API_KEY', 'OPENAI_TEXT_MODEL', 'OPENAI_LIVE_MODEL'}:
+                                    'OPENAI_API_KEY', 'OPENAI_TEXT_MODEL', 'OPENAI_LIVE_MODEL',
+                                    'ROUTERAI_API_KEY', 'ROUTERAI_TEXT_MODEL'}:
             os.environ.setdefault(key.strip(), value.strip().strip('"\''))
 
 
@@ -94,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
         assets = {'/': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'),
                   '/app.js': ('app.js', 'text/javascript'), '/voice.js': ('voice.js', 'text/javascript')}
         if self.path == '/api/source':
-            self.reply(200, {'demo': self.server.demo, 'live': bool(os.getenv('OPENAI_API_KEY'))})
+            self.reply(200, {'demo': self.server.demo, 'live': bool(os.getenv('OPENAI_API_KEY')),
+                             'speech': bool(os.getenv('ROUTERAI_API_KEY') or os.getenv('OPENAI_API_KEY'))})
         elif self.path in assets:
             name, mime = assets[self.path]
             self.send_payload(200, (ROOT / 'static' / name).read_bytes(), mime + '; charset=utf-8')
@@ -179,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
                              'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model})
 
     def do_speech(self):
-        if not os.getenv('OPENAI_API_KEY'):
+        if not (os.getenv('ROUTERAI_API_KEY') or os.getenv('OPENAI_API_KEY')):
             self.reply(503, {'error': 'Сервис озвучивания не настроен.'})
             return
         try:
@@ -193,12 +195,31 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {'error': 'Нужен текст для озвучивания.'})
             return
         try:
-            audio = render_speech(text)
-        except (OSError, WebSocketException, ValueError, KeyError, TypeError) as error:
-            logging.warning('Realtime speech failed: %s', type(error).__name__)
+            audio = stream_speech(text)
+            first = next(audio)
+        except (OSError, WebSocketException, ValueError, KeyError, TypeError, StopIteration) as error:
+            logging.warning('Streaming speech setup failed: %s', type(error).__name__)
             self.reply(502, {'error': 'Не удалось озвучить ответ.'})
             return
-        self.send_payload(200, audio, 'audio/wav')
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/pcm; rate=24000; channels=1')
+            self.send_header('Cache-Control', 'no-store, no-transform')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.close_connection = True
+            self.wfile.write(first)
+            self.wfile.flush()
+            for chunk in audio:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, WebSocketException, ValueError, KeyError, TypeError) as error:
+            logging.warning('Speech stream interrupted: %s', type(error).__name__)
+        finally:
+            audio.close()
 
     def do_live(self):
         if not os.getenv('OPENAI_API_KEY'):
