@@ -203,9 +203,11 @@ if __name__ == '__main__':
     cli.add_argument('--host', default='127.0.0.1')
     cli.add_argument('--demo', action='store_true')
     args = cli.parse_args()
-    password = os.environ.get('APP_PASSWORD')
-    if (args.host not in {'127.0.0.1', '::1', 'localhost'} or os.environ.get('RAILWAY_ENVIRONMENT')) and not password:
-        cli.error('APP_PASSWORD is required for hosted deployments')
+    public = os.environ.get('APP_PUBLIC') == '1'
+    password = None if public else os.environ.get('APP_PASSWORD')
+    hosted = args.host not in {'127.0.0.1', '::1', 'localhost'} or os.environ.get('RAILWAY_ENVIRONMENT')
+    if hosted and not (password or public):
+        cli.error('Set APP_PASSWORD or explicitly enable public access with APP_PUBLIC=1')
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.authorization = b'Basic ' + base64.b64encode(f'cashier:{password}'.encode()) if password else None
         server.demo = args.demo or os.environ.get('APP_DEMO') == '1'
