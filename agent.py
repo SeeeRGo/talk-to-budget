@@ -20,13 +20,8 @@ def money(total, currency):
     return f'{total:,.2f}'.replace(',', ' ').replace('.', ',') + (' ₽' if currency == 'RUB' else f' {currency}')
 
 
-def plan(question, previous):
-    q = question.lower().replace('ё', 'е')
-    for word, number in SPOKEN_DAYS.items():
-        q = re.sub(rf'\b{word}(?=\s+дн)', str(number), q)
+def period(q, base):
     today = datetime.now(TZ).date()
-    follow = bool(re.match(r'^(а\s|и\s|из них\b|теперь\b|подробнее\b)', q))
-    base = previous if follow else {}
     start = date.fromisoformat(base['start']) if base.get('start') else today - timedelta(days=6)
     end = date.fromisoformat(base['end']) if base.get('end') else today
     dates = re.findall(r'\b\d{4}-\d{2}-\d{2}\b|\b\d{2}\.\d{2}\.\d{4}\b', q)
@@ -59,6 +54,22 @@ def plan(question, previous):
         raise ValueError('Уточните период датами в формате ДД.ММ.ГГГГ или укажите число дней.')
     if start > end:
         raise ValueError('Начало периода должно быть раньше окончания.')
+    return start, end
+
+
+def date_bounds(start, end):
+    lo = datetime.combine(start, time.min, TZ)
+    hi = datetime.combine(end, time(23, 59, 59, 999000), TZ)
+    return tuple(t.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z') for t in (lo, hi))
+
+
+def plan(question, previous):
+    q = question.lower().replace('ё', 'е')
+    for word, number in SPOKEN_DAYS.items():
+        q = re.sub(rf'\b{word}(?=\s+дн)', str(number), q)
+    follow = bool(re.match(r'^(а\s|и\s|из них\b|теперь\b|подробнее\b)', q))
+    base = previous if follow else {}
+    start, end = period(q, base)
     kind = 'refund' if 'возврат' in q else 'payment' if 'платеж' in q else base.get('kind', 'payment')
     status = next((s for term, s in [('успеш', 'succeeded'), ('отмен', 'canceled'),
                                     ('ожидан', 'pending'), ('не прош', 'canceled')] if term in q), '')
@@ -101,8 +112,7 @@ def analyze(client, p):
     start, end = date.fromisoformat(p['start']), date.fromisoformat(p['end'])
 
     def fetch(first, last):
-        lo = datetime.combine(first, time.min, TZ).astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-        hi = datetime.combine(last, time(23, 59, 59, 999000), TZ).astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        lo, hi = date_bounds(first, last)
         return [r for r in client.history(tool, lo, hi)
                 if (not p['status'] or r['status'] == p['status'])
                 and (not p['method'] or r.get('payment_method') == p['method'])]

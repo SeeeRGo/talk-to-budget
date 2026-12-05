@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from agent import TZ, analyze, plan
+from business import business_answer, business_plan
 from mcp import MCP
 
 ROOT = Path(__file__).resolve().parent
@@ -21,6 +22,10 @@ if (ROOT / '.env').exists():
             os.environ.setdefault(key.strip(), value.strip().strip('"\''))
 
 
+def route(question, previous):
+    return business_plan(question, previous) or plan(question, previous)
+
+
 class Demo:
     """Deterministic examples, selected explicitly at startup."""
     def history(self, tool, start, end):
@@ -29,8 +34,15 @@ class Demo:
         rows = []
         for n in range(180):
             stamp = today - timedelta(days=n // 6 + 1) + timedelta(hours=(9 + n * 7) % 24)
-            if lo <= stamp <= hi and ('refund' not in tool or n % 13 == 0):
-                rows.append({'id': f'00000000-0000-4000-8000-{n:012d}',
+            if lo <= stamp <= hi and ('refund' not in tool or n % 13 == 0 and n % 9 != 0):
+                payment_id = f'00000000-0000-4000-8000-{n:012d}'
+                if 'refund' in tool:
+                    rows.append({'id': f'00000000-0000-4000-9000-{n:012d}',
+                                 'payment_id': payment_id, 'created_at': stamp.isoformat(),
+                                 'amount': {'value': f'{50 + n % 45}.00', 'currency': 'RUB'},
+                                 'status': 'succeeded'})
+                    continue
+                rows.append({'id': payment_id,
                              'created_at': stamp.isoformat(),
                              'amount': {'value': f'{250 + n * 37}.50', 'currency': 'RUB'},
                              'status': 'canceled' if n % 9 == 0 else 'succeeded',
@@ -116,16 +128,19 @@ class Handler(BaseHTTPRequestHandler):
         for turn in history[-8:]:
             if isinstance(turn, str):
                 try:
-                    previous = plan(turn[:800], previous)
+                    previous = route(turn[:800], previous)
                 except ValueError:
                     continue
         try:
-            query = plan(question, previous)
+            query = route(question, previous)
         except ValueError as error:
             self.reply(200, {'text': str(error), 'tools': [], 'metrics': []})
             return
         try:
-            if self.server.demo:
+            supplier_view = query.get('view') == 'suppliers'
+            if supplier_view:
+                client = None
+            elif self.server.demo:
                 client = Demo()
             else:
                 token, shop = [os.environ.get(key) for key in ('YOOKASSA_MCP_TOKEN', 'YOOKASSA_SHOP_ID')]
@@ -133,7 +148,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(503, {'error': 'Добавьте Shop ID и MCP-токен в .env и перезапустите сервер.'})
                     return
                 client = MCP(token, shop)
-            answer, tools, metrics = analyze(client, query)
+            if query.get('business'):
+                answer, tools, metrics = business_answer(client, query, self.server.demo)
+            else:
+                answer, tools, metrics = analyze(client, query)
         except HTTPError as error:
             message = ('ЮKassa отклонила токен. Проверьте доступ MCP для тестового магазина.'
                        if error.code in {401, 403} else f'ЮKassa вернула HTTP {error.code}. Повторите запрос позже.')
@@ -145,8 +163,14 @@ class Handler(BaseHTTPRequestHandler):
             logging.warning('YooKassa read failed: %s', detail)
             self.reply(502, {'error': 'Источник не вернул полные данные по запросу. Попробуйте уточнить период или ID.'})
         else:
+            source = None
+            if supplier_view:
+                source = 'Учебный реестр поставщиков'
+            elif query.get('business'):
+                source = ('Учебные оплаты, возвраты и заказы' if self.server.demo
+                          else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
-                             'metrics': metrics, 'demo': self.server.demo})
+                             'metrics': metrics, 'demo': self.server.demo, 'source': source})
 
 
 if __name__ == '__main__':
