@@ -12,6 +12,8 @@ const notesToggle = document.querySelector('#notes-toggle');
 const notesList = document.querySelector('#notes-list');
 let noteKey = null;
 let latestReport = null;
+let latestAnswer = null;
+let briefAnswers = false;
 let visibleResults = null;
 
 function getNotes() {
@@ -97,7 +99,21 @@ function saveNote(title, report) {
   return `Сохранил заметку «${title}» в этом браузере.`;
 }
 
+function setAnswerFormat(answer, brief) {
+  answer.box.classList.toggle('brief-answer', brief);
+  answer.box.classList.remove('show-operations');
+  answer.message.textContent = brief ? answer.conclusion : answer.text;
+}
+
 function workspaceAction({workspace, position, count, note, include_id}) {
+  if (workspace === 'brief_answers' || workspace === 'full_answers') {
+    briefAnswers = workspace === 'brief_answers';
+    if (latestAnswer) {
+      setAnswerFormat(latestAnswer, briefAnswers);
+      return briefAnswers ? latestAnswer.conclusion : latestAnswer.text;
+    }
+    return briefAnswers ? 'Буду отвечать только выводом.' : 'Вернул подробные ответы.';
+  }
   if (workspace === 'save_note') return saveNote(note, latestReport);
   if (workspace === 'open_notes') {
     showNotes(true);
@@ -106,6 +122,7 @@ function workspaceAction({workspace, position, count, note, include_id}) {
       : 'Заметок пока нет.';
   }
   if (!visibleResults) return 'Сначала запросите список операций или отчёт с таблицей.';
+  if (workspace === 'open_results') visibleResults.box.classList.add('show-operations');
   for (const details of visibleResults.box.querySelectorAll('.operation-table')) details.open = true;
   const {records} = visibleResults;
   if (workspace === 'open_results') return `Открыл таблицу. Строк: ${records.length}. Скажите «Прочитай первые три».`;
@@ -303,6 +320,12 @@ async function ask(raw, spoken = false) {
     const result = await response.json();
     if (result.action) {
       const reply = workspaceAction(result.action);
+      if (latestAnswer && ['brief_answers', 'full_answers'].includes(result.action.workspace)) {
+        wait.remove();
+        scrollTarget = latestAnswer.box;
+        if (!spoken && speech.checked) speak(reply);
+        return reply;
+      }
       if (result.action.workspace === 'open_notes') scrollTarget = notesPanel;
       if (result.action.workspace === 'open_results' && visibleResults) scrollTarget = visibleResults.box;
       message.textContent = reply;
@@ -334,6 +357,8 @@ async function ask(raw, spoken = false) {
         const report = {question, text: result.text, headline: result.headline,
           source: provenance.textContent, tables: result.tables};
         latestReport = report;
+        latestAnswer = {box: wait, message, text: result.text, conclusion: result.conclusion || result.headline || result.text};
+        setAnswerFormat(latestAnswer, briefAnswers);
         const bookmark = document.createElement('button');
         bookmark.type = 'button';
         bookmark.className = 'save-note';
@@ -342,8 +367,9 @@ async function ask(raw, spoken = false) {
         wait.append(bookmark);
       }
     }
-    if (!spoken && speech.checked) speak(result.error || result.text);
-    return result.error || result.headline || result.text;
+    const conclusion = briefAnswers && result.conclusion;
+    if (!spoken && speech.checked) speak(result.error || conclusion || result.text);
+    return result.error || conclusion || result.headline || result.text;
   } catch {
     message.textContent = 'Сервер приложения недоступен. Попробуйте снова.';
     return message.textContent;

@@ -63,6 +63,36 @@ def help_text(topic, demo):
     return HELP_GUIDE[topic]
 
 
+def report_conclusion(query, answer, headline):
+    if headline:
+        return headline
+    lines = answer.splitlines()
+    if len(lines) < 2:
+        return answer
+    if query.get('finance') == 'drivers':
+        changes = [line for line in lines if 'изменение оборота' in line]
+        return '\n'.join(changes) if changes else lines[-1]
+    if query.get('finance') == 'overview':
+        return '\n'.join(line for line in lines if line.startswith(('Оплаты ·', 'Оплат успешно ·')))
+    if query.get('research') == 'cohort_refunds':
+        return '\n'.join(line for line in lines if line.startswith(('Успешных возвратов', 'Возвращено')))
+    if query.get('research') == 'daily':
+        return lines[1] if 'Нет оплат с датой для группировки.' not in lines else lines[-1]
+    if query.get('view') == 'suppliers':
+        return lines[2]
+    if query.get('business'):
+        return lines[-1] if lines[-1].startswith(('За этот период нет', 'В этом периоде нет')) else lines[1]
+    if query.get('mode') == 'compare':
+        return '\n'.join(lines[3:] or lines[2:])
+    sums = [line for line in lines if line.startswith(('Сумма успешных', 'Средняя сумма'))]
+    if sums:
+        counts = lines[1:2] if query.get('mode') == 'summary' else []
+        return '\n'.join([*counts, *sums])
+    if query.get('mode') in {'list', 'largest'}:
+        return lines[1].rsplit(' · ', 1)[0] if lines[1].count(' · ') > 1 else lines[1]
+    return lines[1]
+
+
 class Demo:
     """Deterministic examples, selected explicitly at startup."""
     def history(self, tool, start, end):
@@ -252,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
                           else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
                              'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model,
-                             'context': context, 'tables': tables, 'headline': evidence.get('headline')})
+                             'context': context, 'tables': tables, 'headline': evidence.get('headline'),
+                             'conclusion': report_conclusion(query, answer, evidence.get('headline'))})
 
     def do_speech(self):
         if not (os.getenv('ROUTERAI_API_KEY') or os.getenv('OPENAI_API_KEY')):

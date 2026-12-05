@@ -18,3 +18,5 @@ main{max-width:920px;margin:auto;padding:0 24px 20px;min-height:calc(100dvh - 76
 .save-note { margin-top: .65rem; }
 header { flex-wrap: wrap; }
 #help-button, #notes-toggle { color: inherit; background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 6px 10px; font-size: .875rem; }
+.brief-answer > :not(.message) { display: none; }
+.brief-answer.show-operations > .operation-table { display: revert; }
