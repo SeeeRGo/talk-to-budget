@@ -144,7 +144,8 @@ function unlockAudio() {
   if (audioContext.state !== 'running') audioContext.resume().catch(() => {});
 }
 
-async function speak(text) {
+async function speak(text, requested = false) {
+  const canPlay = () => requested || speech.checked;
   const clean = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '').slice(0, 2400);
   const request = new AbortController();
   speechRequest = request;
@@ -161,7 +162,7 @@ async function speak(text) {
     let nextStart = 0;
     let tail = new Uint8Array();
     try {
-      while (!request.signal.aborted && speech.checked) {
+      while (!request.signal.aborted && canPlay()) {
         const {done, value} = await reader.read();
         if (done) break;
         const bytes = new Uint8Array(tail.length + value.length);
@@ -169,7 +170,7 @@ async function speak(text) {
         bytes.set(value, tail.length);
         const samples = bytes.length >> 1;
         tail = bytes.slice(samples * 2);
-        if (!samples || request.signal.aborted || !speech.checked) continue;
+        if (!samples || request.signal.aborted || !canPlay()) continue;
 
         const data = new DataView(bytes.buffer);
         const buffer = audioContext.createBuffer(1, samples, 24000);
@@ -189,7 +190,7 @@ async function speak(text) {
       await reader.cancel().catch(() => {});
     }
   } catch {
-    if (!started && !request.signal.aborted && speech.checked && 'speechSynthesis' in window) {
+    if (!started && !request.signal.aborted && canPlay() && 'speechSynthesis' in window) {
       const utterance = new SpeechSynthesisUtterance(clean);
       utterance.lang = 'ru-RU';
       speechSynthesis.speak(utterance);
@@ -352,6 +353,27 @@ async function ask(raw, spoken = false) {
     scrollTarget.scrollIntoView({block: 'start'});
   }
 }
+
+const helpButton = document.querySelector('#help-button');
+helpButton.addEventListener('click', async () => {
+  if (busy) return;
+  stopSpeaking();
+  if (liveVoice.current) liveVoice.stop();
+  unlockAudio();
+  helpButton.disabled = true;
+  try {
+    const response = await fetch('/api/help');
+    if (!response.ok) throw Error('Help unavailable');
+    const {text} = await response.json();
+    const instruction = add(text, 'answer');
+    instruction.scrollIntoView({block: 'start'});
+    await speak(text, true);
+  } catch {
+    state.textContent = 'Инструкция недоступна. Попробуйте снова.';
+  } finally {
+    helpButton.disabled = false;
+  }
+});
 
 form.addEventListener('submit', event => {
   event.preventDefault();

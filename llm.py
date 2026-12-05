@@ -26,7 +26,7 @@ def choices(*values):
 
 
 PROPERTIES = {
-    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, *RESEARCH_MODES, *WORKSPACE_MODES, 'clarify_money', 'clarify'),
+    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, *RESEARCH_MODES, *WORKSPACE_MODES, 'help', 'clarify_money', 'clarify'),
     'window': choices(*WINDOWS),
     'kind': choices('payment', 'refund'),
     'status': choices('', *STATUS),
@@ -37,6 +37,7 @@ PROPERTIES = {
     'time_basis': choices('same_time', 'calendar'),
     'code': choices('', 'WINTER', 'BUNDLE'),
     'note': {'type': 'string'},
+    'help_topic': choices('start', 'agent', 'source', 'calculation', 'comparison', 'notes', 'voice'),
     'include_id': choices('yes', 'no'),
     'position': {'type': 'integer', 'minimum': 1, 'maximum': 200},
     'count': {'type': 'integer', 'minimum': 1, 'maximum': 10},
@@ -51,6 +52,7 @@ SCHEMA = {'type': 'object', 'properties': PROPERTIES, 'required': ['mode', 'wind
 PROMPT = """You plan READ-ONLY business analytics for a Russian voice assistant. Output one JSON object.
 Use previous questions and saved_comparison as context. Answer the LAST question, inheriting an earlier period and filters on follow-up unless explicitly changed. For excluded_details and cohort_refunds with excluded scope, the server uses the exact saved payment IDs; do not infer or invent IDs. Never plan merchant writes, guess identifiers, or calculate answers. Local notes and UI controls only apply to explicit user requests. Choose clarify if unsupported, ambiguous, or requesting a payment/refund action.
 Modes:
+help = how to use the app or what its answer means. Set help_topic: start for «что можно спросить», «инструкция»; agent for «как ты работаешь», «что умеет агент»; source for «откуда данные», «это реальные платежи?»; calculation for «что такое оборот», «как ты считаешь средний чек», «как получилась эта цифра»; comparison for «какие периоды ты сравниваешь», «как исключаешь оплаты»; notes for «как сохраняются заметки», «где хранятся заметки»; voice for «как включить микрофон или озвучку». An imperative to open or save notes is a workspace action, and a request to compute a new number is an analytics action. If asked how you arrived at a specific previous result, select the most relevant help topic from the conversation.
 open_results = «открой список», «раскрой таблицу». read_results = «прочитай первые три» (count), «прочитай операции»; next_results = «следующие три» (count). operation_details = «расскажи про второй» (position=2), use the visible results ordering. Set include_id=yes only for an explicit request to read or show an ID. For «по второму из исключённых был возврат?» choose cohort_refunds with scope excluded and position=2. save_note = explicit «сохрани вывод», «запиши заметку», «запомни: проверить всплеск» (note only for the text the user explicitly dictates; otherwise omit). open_notes = «открой заметки», «что я сохранил?». For ambiguous «сколько заработали» with no prior metric use clarify_money; explicit turnover means successful payments, explicit profit requires covered cost data.
 summary = count/total; average = average successful amount; largest = highest successful amounts; list = recent records; statuses = breakdown or count by status; methods = breakdown by method; pattern = peak hours/weekdays; compare = compare to equal previous period; lookup = exact operation UUID.
 overview = «сводка по кассе», вопрос об оплатах И возвратах в одном сообщении, разница после возвратов; drivers = «почему изменился оборот», «за счёт чего изменилась выручка», вклад числа оплат и среднего чека, убрать крупнейшие через trim; waiting = старые оплаты в ожидании, возраст min_hours.
@@ -119,6 +121,8 @@ def validate(plan, today):
     mode = plan['mode']
     if mode == 'clarify':
         raise ValueError(HELP)
+    if mode == 'help':
+        return {'help': plan.get('help_topic', 'start')}
     if mode == 'clarify_money':
         raise ValueError('Уточните показатель: сумму успешных оплат или прибыль? Для прибыли нужны данные о себестоимости.')
     if mode in WORKSPACE_MODES:
