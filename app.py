@@ -15,6 +15,7 @@ from business import business_answer
 from finance import finance_answer
 from llm import ModelUnavailable, interpret
 from mcp import MCP
+from research import Snapshots, cohort, daily, exclusions
 from voice import create_session, stream_speech
 from websockets.exceptions import WebSocketException
 
@@ -36,7 +37,13 @@ class Demo:
         rows = []
         for n in range(180):
             stamp = today - timedelta(days=n // 6 + 1) + timedelta(hours=(9 + n * 7) % 24)
-            if lo <= stamp <= hi and ('refund' not in tool or n % 13 == 0 and n % 9 != 0):
+            if 'refund' in tool:
+                if n % 13 != 0 or n % 9 == 0:
+                    continue
+                stamp += timedelta(days=2 + n % 5)
+                if stamp > datetime.now(TZ):
+                    continue
+            if lo <= stamp <= hi:
                 payment_id = f'00000000-0000-4000-8000-{n:012d}'
                 if 'refund' in tool:
                     rows.append({'id': f'00000000-0000-4000-9000-{n:012d}',
@@ -128,13 +135,18 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             question = data['question'].strip()
             history = data.get('history', [])
+            context = data.get('context')
+            if context is not None and (not isinstance(context, str) or len(context) > 64):
+                raise ValueError()
             if not question or len(question) > 800 or not isinstance(history, list):
                 raise ValueError()
         except (ValueError, KeyError, AttributeError, TypeError):
             self.reply(400, {'error': 'Введите вопрос длиной до 800 символов.'})
             return
+        snapshot = self.server.snapshots.get(context)
+        metadata = {key: snapshot[key] for key in ('start', 'end', 'previous_start', 'trim', 'same_time')} if snapshot else None
         try:
-            query, model = interpret(question, history)
+            query, model = interpret(question, history, metadata)
         except ModelUnavailable as error:
             logging.warning('Language model unavailable: %s', error)
             self.reply(503, {'error': 'Языковая модель недоступна. Повторите запрос позже.'})
@@ -144,7 +156,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             supplier_view = query.get('view') == 'suppliers'
-            if supplier_view:
+            research = query.get('research')
+            from_snapshot = research == 'excluded_details' or (research == 'cohort_refunds' and query['scope'] == 'excluded')
+            tables, evidence = [], {}
+            if supplier_view or research == 'excluded_details' or (from_snapshot and not snapshot):
                 client = None
             elif self.server.demo:
                 client = Demo()
@@ -154,8 +169,20 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(503, {'error': 'Добавьте Shop ID и MCP-токен в .env и перезапустите сервер.'})
                     return
                 client = MCP(token, shop)
-            if query.get('finance'):
-                answer, tools, metrics = finance_answer(client, query)
+            if research:
+                if research == 'excluded_details':
+                    answer, tools, tables = exclusions(snapshot)
+                elif research == 'cohort_refunds':
+                    answer, tools, tables = cohort(client, query, snapshot)
+                else:
+                    answer, tools, tables = daily(client, query)
+                metrics = []
+            elif query.get('finance'):
+                answer, tools, metrics = finance_answer(client, query, evidence)
+                if evidence:
+                    context = self.server.snapshots.save(evidence)
+                    if evidence['trim']:
+                        _, _, tables = exclusions(evidence)
             elif query.get('business'):
                 answer, tools, metrics = business_answer(client, query, self.server.demo)
             else:
@@ -174,11 +201,16 @@ class Handler(BaseHTTPRequestHandler):
             source = None
             if supplier_view:
                 source = 'Учебный реестр поставщиков'
+            elif from_snapshot:
+                source = 'Сохранённое сравнение · учебные операции' if self.server.demo else 'Сохранённое сравнение · ЮKassa MCP'
+                if tools:
+                    source += ' · актуальная проверка возвратов'
             elif query.get('business'):
                 source = ('Учебные оплаты, возвраты и заказы' if self.server.demo
                           else 'ЮKassa MCP · оплаты и возвраты + учебные SKU, себестоимость и промо')
             self.reply(200, {'text': answer, 'tools': [client.tool_name(tool) for tool in tools] if not self.server.demo else [],
-                             'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model})
+                             'metrics': metrics, 'demo': self.server.demo, 'source': source, 'model': model,
+                             'context': context, 'tables': tables, 'headline': evidence.get('headline')})
 
     def do_speech(self):
         if not (os.getenv('ROUTERAI_API_KEY') or os.getenv('OPENAI_API_KEY')):
@@ -256,6 +288,7 @@ if __name__ == '__main__':
     if hosted and not (password or public):
         cli.error('Set APP_PASSWORD or explicitly enable public access with APP_PUBLIC=1')
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        server.snapshots = Snapshots()
         server.authorization = b'Basic ' + base64.b64encode(f'cashier:{password}'.encode()) if password else None
         server.demo = args.demo or os.environ.get('APP_DEMO') == '1'
         print(f'http://{args.host}:{args.port}', flush=True)

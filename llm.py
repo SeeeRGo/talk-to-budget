@@ -14,6 +14,7 @@ ROUTER_URL = 'https://routerai.ru/api/v1'
 DEFAULT_MODEL = 'Qwen3-4B-Instruct-2507'
 PAYMENT_MODES = ('summary', 'average', 'largest', 'list', 'statuses', 'methods', 'pattern', 'compare', 'lookup')
 FINANCE_MODES = ('overview', 'drivers', 'waiting')
+RESEARCH_MODES = ('excluded_details', 'cohort_refunds', 'daily')
 BUSINESS_MODES = ('products', 'campaigns', 'drivers_by_product', 'suppliers')
 WINDOWS = ('default', 'today', 'yesterday', 'day_before', 'last_days', 'this_week',
            'previous_week', 'this_month', 'previous_month', 'dates')
@@ -24,12 +25,15 @@ def choices(*values):
 
 
 PROPERTIES = {
-    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, 'clarify'),
+    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, *RESEARCH_MODES, 'clarify'),
     'window': choices(*WINDOWS),
     'kind': choices('payment', 'refund'),
     'status': choices('', *STATUS),
     'method': choices('', *METHOD),
     'rank': choices('revenue', 'profit'),
+    'scope': choices('excluded', 'period'),
+    'breakdown': choices('day', 'method'),
+    'time_basis': choices('same_time', 'calendar'),
     'code': choices('', 'WINTER', 'BUNDLE'),
     'days': {'type': 'integer', 'minimum': 1, 'maximum': 1095},
     'trim': {'type': 'integer', 'minimum': 0, 'maximum': 100},
@@ -40,10 +44,12 @@ SCHEMA = {'type': 'object', 'properties': PROPERTIES, 'required': ['mode', 'wind
           'additionalProperties': False}
 
 PROMPT = """You plan READ-ONLY business analytics for a Russian voice assistant. Output one JSON object.
-Use previous questions only as context. Answer the LAST question, inheriting its earlier period and filters on follow-up unless explicitly changed. Never execute or plan writes, guess identifiers, or calculate answers. Choose clarify if unsupported, ambiguous, or requesting a payment/refund action.
+Use previous questions and saved_comparison as context. Answer the LAST question, inheriting an earlier period and filters on follow-up unless explicitly changed. For excluded_details and cohort_refunds with excluded scope, the server uses the exact saved payment IDs; do not infer or invent IDs. Never execute or plan writes, guess identifiers, or calculate answers. Choose clarify if unsupported, ambiguous, or requesting a payment/refund action.
 Modes:
 summary = count/total; average = average successful amount; largest = highest successful amounts; list = recent records; statuses = breakdown or count by status; methods = breakdown by method; pattern = peak hours/weekdays; compare = compare to equal previous period; lookup = exact operation UUID.
 overview = «сводка по кассе», вопрос об оплатах И возвратах в одном сообщении, разница после возвратов; drivers = «почему изменился оборот», «за счёт чего изменилась выручка», вклад числа оплат и среднего чека, убрать крупнейшие через trim; waiting = старые оплаты в ожидании, возраст min_hours.
+excluded_details = show exactly which payments were excluded from the last comparison, «покажи эти четыре платежа», «какие именно платежи исключили». cohort_refunds = refunds linked to a group of payments regardless of when the refund occurred: scope excluded for those excluded payments, scope period for payments created in the requested period. Ordinary «сколько вернули за неделю» is summary with kind refund.
+daily = turnover grouped by date; set breakdown method for date plus payment method. If a comparison asks «по одинаковое время», set time_basis same_time; for an explicit complete day use calendar. For a follow-up «без крупнейших» inherit the saved comparison's exact dates and comparison basis.
 products = SKU margin and profit; campaigns = rank promotions by revenue or profit; drivers_by_product = SKU breakdown of leading promotion, using preceding ranking; suppliers = supplier accounts.
 kind is payment (default) or refund. For a share or breakdown across all statuses omit status. rank is REQUIRED. Use revenue whenever comparing выручка/оборот explicitly, profit when comparing прибыль/маржа. For modes where ranking does not apply set rank to revenue. code optionally WINTER or BUNDLE.
 window default means last 7 calendar days; last_days requires days. today, yesterday, day_before, this_week, previous_week, this_month and previous_month are calendar windows. For exact dates use window dates and start/end YYYY-MM-DD. If the user asks for today versus yesterday, use today (compare uses the previous equal period). If asked for unsupported comparisons use clarify.
@@ -54,6 +60,10 @@ Examples:
 "Почему изменился оборот за 7 дней?" -> {"mode":"drivers","window":"last_days","days":7}
 "Создай возврат на 100 рублей" -> {"mode":"clarify","window":"default"}
 "А без двух самых крупных?" after turnover analysis for 7 days -> {"mode":"drivers","window":"last_days","days":7,"trim":2}
+"Покажи эти четыре платежа" after exclusions -> {"mode":"excluded_details","window":"default","rank":"revenue"}
+"Были по ним возвраты?" after opening excluded payments -> {"mode":"cohort_refunds","scope":"excluded","window":"default","rank":"revenue"}
+"Сколько вернули по платежам прошлой недели, даже если возврат был позже?" -> {"mode":"cohort_refunds","scope":"period","window":"previous_week","rank":"revenue"}
+"Покажи выручку по дням отдельно по картам и СБП" -> {"mode":"daily","breakdown":"method","window":"default","rank":"revenue"}
 "Какие платежи дольше суток ждут оплаты?" -> {"mode":"waiting","window":"default","min_hours":24}
 "Какая акция дала больше выручки за сегодня?" -> {"mode":"campaigns","window":"today","rank":"revenue"}
 "По какой из двух акций выручка была выше за последние семь дней?" -> {"mode":"campaigns","window":"last_days","days":7,"rank":"revenue"}
@@ -107,8 +117,15 @@ def validate(plan, today):
         query = calendar_window(plan, today)
     except (KeyError, OverflowError):
         raise ValueError('Уточните дату или число дней.') from None
-    if mode in FINANCE_MODES:
-        return {**query, 'finance': mode, 'trim': plan.get('trim', 0), 'min_hours': plan.get('min_hours', 0)}
+    if mode in RESEARCH_MODES:
+        return {**query, 'research': mode, 'scope': plan.get('scope', 'period'),
+                'breakdown': plan.get('breakdown', 'day')}
+    same_time = plan.get('time_basis') == 'same_time' or (mode == 'compare' and plan['window'] == 'today'
+                                                         and plan.get('time_basis') != 'calendar')
+    if mode in FINANCE_MODES or (mode == 'compare' and same_time and plan.get('kind', 'payment') == 'payment'
+                                  and not plan.get('method') and plan.get('status') in {None, '', 'succeeded'}):
+        return {**query, 'finance': 'drivers' if mode == 'compare' else mode,
+                'trim': plan.get('trim', 0), 'min_hours': plan.get('min_hours', 0), 'same_time': same_time}
     if mode in BUSINESS_MODES:
         return {**query, 'business': True, 'view': 'drivers' if mode == 'drivers_by_product' else mode,
                 'rank': plan.get('rank', 'profit'), 'code': plan.get('code', '')}
@@ -122,11 +139,11 @@ def validate(plan, today):
             'status': plan.get('status', ''), 'method': plan.get('method', ''), 'id': identifier}
 
 
-def interpret(question, history):
+def interpret(question, history, snapshot=None):
     today = datetime.now(TZ).date()
     transcript = [turn[:400] for turn in history[-5:] if isinstance(turn, str)]
     input_text = json.dumps({'today_samara': today.isoformat(), 'previous_questions': transcript,
-                             'question': question}, ensure_ascii=False)
+                             'question': question, 'saved_comparison': snapshot}, ensure_ascii=False)
     headers = {'Content-Type': 'application/json'}
     openai_key = os.getenv('OPENAI_API_KEY')
     router_key = os.getenv('ROUTERAI_API_KEY') if not openai_key else None

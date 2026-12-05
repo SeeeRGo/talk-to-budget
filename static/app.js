@@ -7,6 +7,7 @@ const speech = document.querySelector('#speech');
 const messages = document.querySelector('#messages');
 const source = document.querySelector('#source');
 const history = [];
+let context = null;
 const idle = 'Даты и время · Самара';
 let first = true;
 let busy = false;
@@ -130,6 +131,35 @@ function chart(box, metrics) {
   box.append(container);
 }
 
+function addTables(box, tables) {
+  for (const data of tables) {
+    if (!data.rows.length) continue;
+    const details = document.createElement('details');
+    details.className = 'operation-table';
+    const summary = document.createElement('summary');
+    summary.textContent = `${data.title} (${data.rows.length})`;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'operation-scroll';
+    const table = document.createElement('table');
+    table.setAttribute('aria-label', data.title);
+    const header = table.createTHead().insertRow();
+    for (const name of data.columns) {
+      const heading = document.createElement('th');
+      heading.scope = 'col';
+      heading.textContent = name;
+      header.append(heading);
+    }
+    const body = table.createTBody();
+    for (const cells of data.rows) {
+      const row = body.insertRow();
+      for (const value of cells) row.insertCell().textContent = value;
+    }
+    wrapper.append(table);
+    details.append(summary, wrapper);
+    box.append(details);
+  }
+}
+
 async function ask(raw, spoken = false) {
   const question = raw.trim();
   if (!question || busy) return 'Дождитесь ответа на предыдущий вопрос.';
@@ -143,6 +173,7 @@ async function ask(raw, spoken = false) {
   if (!spoken && speech.checked) unlockAudio();
   add(question, 'user');
   const wait = add('Проверяю историю операций…', 'answer');
+  const message = wait.firstChild;
   wait.scrollIntoView({block: 'center'});
   state.textContent = 'Обрабатываю вопрос…';
   const started = performance.now();
@@ -150,10 +181,18 @@ async function ask(raw, spoken = false) {
     const response = await fetch('/api/ask', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({question, history: history.slice(-8)})
+      body: JSON.stringify({question, history: history.slice(-8), context})
     });
     const result = await response.json();
-    wait.firstChild.textContent = result.error || result.text;
+    message.textContent = result.error || result.text;
+    if (result.headline) {
+      const heading = document.createElement('h2');
+      heading.className = 'answer-headline';
+      heading.textContent = result.headline;
+      wait.prepend(heading);
+    }
+    if (result.context) context = result.context;
+    if (result.tables?.length) addTables(wait, result.tables);
     if (result.tools?.length || result.demo || result.source) {
       history.push(question);
       const provenance = document.createElement('footer');
@@ -166,8 +205,8 @@ async function ask(raw, spoken = false) {
     if (!spoken && speech.checked) speak(result.error || result.text);
     return result.error || result.text;
   } catch {
-    wait.firstChild.textContent = 'Сервер приложения недоступен. Попробуйте снова.';
-    return wait.firstChild.textContent;
+    message.textContent = 'Сервер приложения недоступен. Попробуйте снова.';
+    return message.textContent;
   } finally {
     busy = send.disabled = false;
     state.textContent = liveVoice.current?.started && !liveVoice.current.closing ? 'GPT-Live слушает…' : idle;

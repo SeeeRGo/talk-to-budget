@@ -1,6 +1,6 @@
 """Operational summaries and reproducible explanations of turnover changes."""
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from agent import STATUS, TZ, date_bounds, money
@@ -18,10 +18,17 @@ def successful(rows):
     return amounts
 
 
-def finance_answer(client, query):
+def finance_answer(client, query, evidence=None):
     start, end = (date.fromisoformat(query[key]) for key in ('start', 'end'))
     tools = [PAYMENTS]
-    rows = client.history(PAYMENTS, *date_bounds(start, end))
+    now = datetime.now(TZ)
+    matched_clock = query.get('same_time') and end == now.date()
+    def bounds(first, last):
+        lo, hi = date_bounds(first, last)
+        if matched_clock:
+            hi = datetime.combine(last, now.timetz()).astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return lo, hi
+    rows = client.history(PAYMENTS, *bounds(start, end))
     heading = f'{start:%d.%m.%Y} — {end:%d.%m.%Y} · Самара'
     mode = query['finance']
     if mode == 'waiting':
@@ -54,15 +61,28 @@ def finance_answer(client, query):
     if mode == 'drivers':
         previous_start = start - (end - start + timedelta(days=1))
         previous_end = start - timedelta(days=1)
-        old_rows = client.history(PAYMENTS, *date_bounds(previous_start, previous_end))
+        old_rows = client.history(PAYMENTS, *bounds(previous_start, previous_end))
         old = successful(old_rows)
         lines = [heading, f'Предыдущий период · {previous_start:%d.%m.%Y} — {previous_end:%d.%m.%Y}']
         trim = query['trim']
+        if matched_clock:
+            lines.append(f'Последний день обоих периодов ограничен временем {now:%H:%M} по Самаре.')
         if trim:
             lines.append(f'Исключены до {trim} крупнейших оплат в каждой валюте и каждом периоде.')
+        removed = [[], []]
+        headline = ''
+
+        def partition(records, currency):
+            paid = [row for row in records if row['status'] == 'succeeded'
+                    and row['amount']['currency'] == currency]
+            ranked = sorted(paid, key=lambda row: (-Decimal(row['amount']['value']), row['id']))
+            return ranked[:trim], [Decimal(row['amount']['value']) for row in ranked[trim:]]
+
         for currency in sorted(current.keys() | old.keys()):
-            before = sorted(old[currency], reverse=True)[trim:]
-            after = sorted(current[currency], reverse=True)[trim:]
+            old_excluded, before = partition(old_rows, currency)
+            new_excluded, after = partition(rows, currency)
+            removed[0].extend(old_excluded)
+            removed[1].extend(new_excluded)
             delta = sum(after) - sum(before)
             lines.append(f'{currency} · успешных оплат {len(before)} → {len(after)} · изменение оборота {money(delta, currency)}')
             if not before or not after:
@@ -71,11 +91,20 @@ def finance_answer(client, query):
             first_avg = sum(before) / len(before)
             last_avg = sum(after) / len(after)
             volume = ((len(after) - len(before)) * (first_avg + last_avg) / 2).quantize(Decimal('.01'))
+            if len(current.keys() | old.keys()) == 1:
+                factor = 'число оплат' if abs(volume) > abs(delta - volume) else 'средний чек'
+                headline = 'Оборот не изменился' if not delta else (
+                    f'Оборот {"вырос" if delta > 0 else "снизился"} на {money(abs(delta), currency)}'
+                    f' · наибольший вклад: {factor}')
             lines.append(f'Средний чек · {money(first_avg, currency)} → {money(last_avg, currency)}')
             lines.append(f'Вклад числа оплат · {money(volume, currency)} · вклад среднего чека · {money(delta - volume, currency)}')
         if not (current or old):
             lines.append('Успешных оплат в обоих периодах нет.')
-        if end == datetime.now(TZ).date():
+        if evidence is not None:
+            evidence.update(start=query['start'], end=query['end'], previous_start=previous_start.isoformat(),
+                trim=trim, same_time=bool(matched_clock), headline=headline, excluded=[(f'Предыдущий период · {previous_start:%d.%m.%Y} — {previous_end:%d.%m.%Y}', removed[0]),
+                                     (f'Текущий период · {start:%d.%m.%Y} — {end:%d.%m.%Y}', removed[1])])
+        if end == now.date() and not matched_clock:
             lines.append('Текущий период включает незавершённый день.')
         return '\n'.join(lines), tools, []
 
