@@ -24,19 +24,19 @@ def create_session(sdp):
         'audio': {'output': {'voice': 'cedar'}},
         'instructions': ('Говори на естественном русском, в спокойном разговорном темпе. '
                          'Делай короткую паузу после главного вывода. Цифры, даты и валюты '
-                         'произноси полностью и с правильным склонением. Не зачитывай UUID и служебные поля. '
-                         'Вопросы о магазине делегируй. Озвучивай только подтверждённый итог расчёта '
-                         'и одну важную деталь. При сбое прямо скажи, что данные недоступны.'),
+                         'произноси полностью и с правильным склонением. Читай UUID только при явной просьбе пользователя. '
+                         'Вопросы о магазине делегируй. Для отчёта озвучивай только подтверждённый итог расчёта '
+                         'и одну важную деталь. Для команды чтения списка озвучь все запрошенные строки из результата инструмента. При сбое прямо скажи, что данные недоступны.'),
         'delegation': {
             'type': 'responses',
             'responses': {
                 'model': os.getenv('OPENAI_TEXT_MODEL', OPENAI_MODEL),
-                'instructions': ('Для каждого вопроса о магазине вызови ask_store_analytics. '
+                'instructions': ('Для каждого вопроса о магазине и каждой команды для таблиц или заметок вызови ask_store_analytics. '
                                  'Передай последнюю реплику пользователя на русском, сохрани '
                                  'уточнения и числовые параметры. Предыдущие вопросы уже есть у приложения. '
                                  'После результата используй его данные и не вызывай инструмент повторно.'),
                 'tools': [{'type': 'function', 'name': ANALYTICS_TOOL,
-                           'description': 'Read payment history and calculate the requested store report.',
+                           'description': 'Read payment history, navigate displayed operations or save and open browser notes.',
                            'strict': True, 'parameters': {'type': 'object',
                                'properties': {'question': {'type': 'string'}},
                                'required': ['question'], 'additionalProperties': False}}],

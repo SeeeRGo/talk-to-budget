@@ -16,6 +16,7 @@ PAYMENT_MODES = ('summary', 'average', 'largest', 'list', 'statuses', 'methods',
 FINANCE_MODES = ('overview', 'drivers', 'waiting')
 RESEARCH_MODES = ('excluded_details', 'cohort_refunds', 'daily')
 BUSINESS_MODES = ('products', 'campaigns', 'drivers_by_product', 'suppliers')
+WORKSPACE_MODES = ('open_results', 'read_results', 'next_results', 'operation_details', 'save_note', 'open_notes')
 WINDOWS = ('default', 'today', 'yesterday', 'day_before', 'last_days', 'this_week',
            'previous_week', 'this_month', 'previous_month', 'dates')
 
@@ -25,7 +26,7 @@ def choices(*values):
 
 
 PROPERTIES = {
-    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, *RESEARCH_MODES, 'clarify'),
+    'mode': choices(*PAYMENT_MODES, *FINANCE_MODES, *BUSINESS_MODES, *RESEARCH_MODES, *WORKSPACE_MODES, 'clarify_money', 'clarify'),
     'window': choices(*WINDOWS),
     'kind': choices('payment', 'refund'),
     'status': choices('', *STATUS),
@@ -35,6 +36,10 @@ PROPERTIES = {
     'breakdown': choices('day', 'method'),
     'time_basis': choices('same_time', 'calendar'),
     'code': choices('', 'WINTER', 'BUNDLE'),
+    'note': {'type': 'string'},
+    'include_id': choices('yes', 'no'),
+    'position': {'type': 'integer', 'minimum': 1, 'maximum': 200},
+    'count': {'type': 'integer', 'minimum': 1, 'maximum': 10},
     'days': {'type': 'integer', 'minimum': 1, 'maximum': 1095},
     'trim': {'type': 'integer', 'minimum': 0, 'maximum': 100},
     'min_hours': {'type': 'integer', 'minimum': 0, 'maximum': 26280},
@@ -44,8 +49,9 @@ SCHEMA = {'type': 'object', 'properties': PROPERTIES, 'required': ['mode', 'wind
           'additionalProperties': False}
 
 PROMPT = """You plan READ-ONLY business analytics for a Russian voice assistant. Output one JSON object.
-Use previous questions and saved_comparison as context. Answer the LAST question, inheriting an earlier period and filters on follow-up unless explicitly changed. For excluded_details and cohort_refunds with excluded scope, the server uses the exact saved payment IDs; do not infer or invent IDs. Never execute or plan writes, guess identifiers, or calculate answers. Choose clarify if unsupported, ambiguous, or requesting a payment/refund action.
+Use previous questions and saved_comparison as context. Answer the LAST question, inheriting an earlier period and filters on follow-up unless explicitly changed. For excluded_details and cohort_refunds with excluded scope, the server uses the exact saved payment IDs; do not infer or invent IDs. Never plan merchant writes, guess identifiers, or calculate answers. Local notes and UI controls only apply to explicit user requests. Choose clarify if unsupported, ambiguous, or requesting a payment/refund action.
 Modes:
+open_results = «открой список», «раскрой таблицу». read_results = «прочитай первые три» (count), «прочитай операции»; next_results = «следующие три» (count). operation_details = «расскажи про второй» (position=2), use the visible results ordering. Set include_id=yes only for an explicit request to read or show an ID. For «по второму из исключённых был возврат?» choose cohort_refunds with scope excluded and position=2. save_note = explicit «сохрани вывод», «запиши заметку», «запомни: проверить всплеск» (note only for the text the user explicitly dictates; otherwise omit). open_notes = «открой заметки», «что я сохранил?». For ambiguous «сколько заработали» with no prior metric use clarify_money; explicit turnover means successful payments, explicit profit requires covered cost data.
 summary = count/total; average = average successful amount; largest = highest successful amounts; list = recent records; statuses = breakdown or count by status; methods = breakdown by method; pattern = peak hours/weekdays; compare = compare to equal previous period; lookup = exact operation UUID.
 overview = «сводка по кассе», вопрос об оплатах И возвратах в одном сообщении, разница после возвратов; drivers = «почему изменился оборот», «за счёт чего изменилась выручка», вклад числа оплат и среднего чека, убрать крупнейшие через trim; waiting = старые оплаты в ожидании, возраст min_hours.
 excluded_details = show exactly which payments were excluded from the last comparison, «покажи эти четыре платежа», «какие именно платежи исключили». cohort_refunds = refunds linked to a group of payments regardless of when the refund occurred: scope excluded for those excluded payments, scope period for payments created in the requested period. Ordinary «сколько вернули за неделю» is summary with kind refund.
@@ -113,13 +119,18 @@ def validate(plan, today):
     mode = plan['mode']
     if mode == 'clarify':
         raise ValueError(HELP)
+    if mode == 'clarify_money':
+        raise ValueError('Уточните показатель: сумму успешных оплат или прибыль? Для прибыли нужны данные о себестоимости.')
+    if mode in WORKSPACE_MODES:
+        return {'workspace': mode, 'position': plan.get('position', 1),
+                'count': plan.get('count', 3), 'include_id': plan.get('include_id') == 'yes', 'note': plan.get('note', '')[:800]}
     try:
         query = calendar_window(plan, today)
     except (KeyError, OverflowError):
         raise ValueError('Уточните дату или число дней.') from None
     if mode in RESEARCH_MODES:
         return {**query, 'research': mode, 'scope': plan.get('scope', 'period'),
-                'breakdown': plan.get('breakdown', 'day')}
+                'breakdown': plan.get('breakdown', 'day'), 'position': plan.get('position')}
     same_time = plan.get('time_basis') == 'same_time' or (mode == 'compare' and plan['window'] == 'today'
                                                          and plan.get('time_basis') != 'calendar')
     if mode in FINANCE_MODES or (mode == 'compare' and same_time and plan.get('kind', 'payment') == 'payment'

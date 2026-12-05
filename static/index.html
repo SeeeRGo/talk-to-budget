@@ -12,6 +12,7 @@
 <body>
 <header>
   <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Голос кассы</div>
+  <button id="notes-toggle" type="button" aria-expanded="false" aria-controls="notes">Заметки</button>
   <span class="source" id="source">ЮKassa MCP</span>
 </header>
 <main>
@@ -25,6 +26,11 @@
       <button type="button">Почему изменился оборот за 7 дней?</button>
       <button type="button">Какие платежи зависли в ожидании?</button>
     </div>
+  </section>
+  <section id="notes" aria-label="Заметки" hidden>
+    <h2>Заметки</h2>
+    <p>Заметки хранятся в этом браузере.</p>
+    <ul id="notes-list"></ul>
   </section>
   <section id="messages" aria-live="polite" aria-label="Диалог"></section>
   <section class="dock" aria-label="Задать вопрос">

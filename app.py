@@ -154,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self.reply(200, {'text': str(error), 'tools': [], 'metrics': []})
             return
+        if query.get('workspace'):
+            self.reply(200, {'action': query})
+            return
         try:
             supplier_view = query.get('view') == 'suppliers'
             research = query.get('research')

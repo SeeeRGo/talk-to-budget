@@ -6,7 +6,7 @@ from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
 
-from agent import METHOD, TZ, date_bounds, money
+from agent import METHOD, STATUS, TZ, date_bounds, money
 from finance import PAYMENTS, REFUNDS
 
 
@@ -43,6 +43,7 @@ def table(title, rows, refund=False):
     columns = ['Дата · Самара', 'Сумма', 'ID возврата' if refund else 'ID платежа']
     if refund:
         columns.append('ID платежа')
+    columns.append('Статус')
     data = []
     for row in rows:
         stamp = operation_time(row)
@@ -51,13 +52,14 @@ def table(title, rows, refund=False):
                  money(Decimal(amount['value']), amount['currency']), row['id']]
         if refund:
             cells.append(row.get('payment_id') or '—')
+        cells.append(STATUS.get(row.get('status'), '—'))
         data.append(cells)
     return {'title': title, 'columns': columns, 'rows': data}
 
 
 def exclusions(snapshot):
     if snapshot is None:
-        return 'Сначала сравните периоды и попросите исключить крупнейшие оплаты.', [], []
+        return 'Сохранённая выборка недоступна. Повторите сравнение с исключением крупнейших оплат.', [], []
     groups = [(label, rows) for label, rows in snapshot['excluded'] if rows]
     total = sum(len(rows) for _, rows in groups)
     if not total:
@@ -72,13 +74,19 @@ def cohort(client, query, snapshot):
     tools = []
     if query['scope'] == 'excluded':
         if snapshot is None:
-            return 'Сначала сравните периоды и попросите исключить крупнейшие оплаты.', [], []
+            return 'Сохранённая выборка недоступна. Повторите сравнение с исключением крупнейших оплат.', [], []
         groups = snapshot['excluded']
         selected = [row for _, rows in groups for row in rows]
+        position = query.get('position')
+        if position:
+            if position > len(selected):
+                return f'В выборке только {len(selected)} платежей.', [], []
+            selected = [selected[position - 1]]
         if not selected:
             return 'В сохранённом сравнении оплаты не исключались.', [], []
         first_day = min(date.fromisoformat(snapshot['start']), date.fromisoformat(snapshot['previous_start']))
-        title = 'Возвраты по исключённым платежам'
+        title = (f'Возвраты по исключённому платежу №{position}' if position
+                 else 'Возвраты по исключённым платежам')
     else:
         selected = client.history(PAYMENTS, *date_bounds(start, end))
         first_day = start

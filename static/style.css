@@ -10,3 +10,9 @@ main{max-width:920px;margin:auto;padding:0 24px 20px;min-height:calc(100dvh - 76
 .operation-table th,.operation-table td{padding:9px;text-align:left;border-bottom:1px solid var(--edge);white-space:nowrap}
 .operation-table th{color:var(--muted);font-weight:600}
 .answer-headline{font-size:17px;line-height:1.4;margin:0 0 8px;color:var(--mint)}
+
+#notes { margin-block: 1rem; padding: 1rem; border: 1px solid currentColor; border-radius: 12px; }
+#notes li { margin-block: .75rem; }
+#notes small, #notes button { margin-inline-end: .65rem; }
+.note-report { white-space: pre-wrap; }
+.save-note { margin-top: .65rem; }
