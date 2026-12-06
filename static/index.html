@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101e2e">
+<meta name="theme-color" content="#191512">
 <title>Голос кассы</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/voice.js" defer></script>
@@ -12,21 +12,25 @@
 <body>
 <header>
   <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Голос кассы</div>
-  <button id="help-button" type="button">Прослушать инструкцию</button>
-  <button id="notes-toggle" type="button" aria-expanded="false" aria-controls="notes">Заметки</button>
-  <span class="source" id="source">ЮKassa MCP</span>
+  <div class="header-actions">
+    <button id="help-button" type="button">Прослушать инструкцию</button>
+    <button id="notes-toggle" type="button" aria-expanded="false" aria-controls="notes">Заметки</button>
+    <span class="source" id="source">ЮKassa MCP</span>
+  </div>
 </header>
 <main>
   <section class="intro" id="intro">
-    <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <h1>Что происходит<br>с продажами?</h1>
-    <p>Задайте вопрос голосом или текстом. Проверьте оплаты и возвраты, разберите изменение оборота или найдите операции, которые ждут внимания.</p>
-    <div class="suggestions" aria-label="Примеры вопросов">
-      <button type="button">Дай сводку по кассе за сегодня</button>
-      <button type="button">В какие часы платят чаще?</button>
-      <button type="button">Почему изменился оборот за 7 дней?</button>
-      <button type="button">Какие платежи зависли в ожидании?</button>
+    <div class="intro-copy">
+      <h1>Что с<br>продажами?</h1>
+      <p>Спросите голосом или текстом об оплатах, возвратах и изменении оборота.</p>
+      <div class="suggestions" aria-label="Примеры вопросов">
+        <button type="button">Дай сводку по кассе за сегодня</button>
+        <button type="button">В какие часы платят чаще?</button>
+        <button type="button">Почему изменился оборот за 7 дней?</button>
+        <button type="button">Какие платежи зависли в ожидании?</button>
+      </div>
     </div>
+    <img class="intro-photo" src="/store-editorial.webp" alt="" width="845" height="780" fetchpriority="high">
   </section>
   <section id="notes" aria-label="Заметки" hidden>
     <h2>Заметки</h2>

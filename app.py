@@ -164,7 +164,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         assets = {'/': ('index.html', 'text/html'), '/style.css': ('style.css', 'text/css'),
-                  '/app.js': ('app.js', 'text/javascript'), '/voice.js': ('voice.js', 'text/javascript')}
+                  '/app.js': ('app.js', 'text/javascript'), '/voice.js': ('voice.js', 'text/javascript'),
+                  '/store-editorial.webp': ('store-editorial.webp', 'image/webp')}
         if self.path == '/api/help':
             self.reply(200, {'text': help_text('start', self.server.demo)})
         elif self.path == '/api/source':
@@ -172,7 +173,8 @@ class Handler(BaseHTTPRequestHandler):
                              'speech': bool(os.getenv('ROUTERAI_API_KEY') or os.getenv('OPENAI_API_KEY'))})
         elif self.path in assets:
             name, mime = assets[self.path]
-            self.send_payload(200, (ROOT / 'static' / name).read_bytes(), mime + '; charset=utf-8')
+            content_type = mime if mime.startswith('image/') else mime + '; charset=utf-8'
+            self.send_payload(200, (ROOT / 'static' / name).read_bytes(), content_type)
         else:
             self.send_error(404)
 
